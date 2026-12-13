@@ -1,0 +1,430 @@
+extends Control
+
+const Tower=preload("res://src/tower.gd")
+const Pest=preload("res://src/pest.gd")
+const INK=Color("091620")
+const PALE=Color("f6f7ee")
+const DIM=Color("a2bcc4")
+const GOLD=Color("ffc14f")
+const MINT=Color("59f2dc")
+const RED=Color("ff6550")
+const VIOLET=Color("dc8aff")
+const GLASS=Color(.023,.061,.089,.86)
+var game
+var normal
+var heavy
+var digits
+var emblem
+var buttons=[]
+var shade
+var vertical
+var lower
+var ratio=1.
+var offset=Vector2.ZERO
+var pointer=Vector2.ZERO
+var bounds=Vector2(1600,900)
+
+func _ready():
+	mouse_filter=Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	normal=SystemFont.new()
+	normal.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","SimHei","sans-serif"])
+	heavy=SystemFont.new()
+	heavy.font_names=normal.font_names
+	heavy.font_weight=900
+	digits=SystemFont.new()
+	digits.font_names=PackedStringArray(["Bahnschrift","DIN Alternate","Arial","sans-serif"])
+	digits.font_weight=700
+	emblem=load("res://art/mark.svg")
+	shade=fade(false)
+	vertical=fade(true)
+	lower=fade(true)
+	lower.fill_from=Vector2(0,1)
+	lower.fill_to=Vector2.ZERO
+
+func fade(vert):
+	var tex=GradientTexture2D.new()
+	tex.width=8 if vert else 256
+	tex.height=256 if vert else 8
+	tex.fill_to=Vector2(0,1) if vert else Vector2(1,0)
+	var grad=Gradient.new()
+	grad.offsets=PackedFloat32Array([0.,.43,1.])
+	grad.colors=PackedColorArray([Color.WHITE,Color(1,1,1,.51),Color(1,1,1,0)])
+	tex.gradient=grad
+	return tex
+
+func local(pt):
+	return (pt-offset)/ratio
+
+func click_at(pt):
+	for a in buttons:
+		if a[0].has_point(local(pt)):
+			game.option(a[1])
+			return
+
+func txt(s,x,y,fs=20,col=PALE,font=null,align=0,shadow=false):
+	if font==null: font=normal
+	var at=Vector2(x,y)
+	if align!=0: at.x-=font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x*align*.5
+	at=at.round()
+	if shadow:draw_string_outline(font,at,s,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,5,Color(.01,.03,.05,.71))
+	draw_string(font,at,s,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,col)
+
+func box(x,y,w,h,c):
+	draw_rect(Rect2(x,y,w,h),c)
+
+func bar(x,y,w,h,f,col):
+	box(x,y,w,h,Color(.51,.68,.74,.24))
+	if f>0:box(x,y,w*clampf(f,0.,1.),h,col)
+
+func slab(x,y,w,h,col,cut=12.):
+	draw_colored_polygon(PackedVector2Array([Vector2(x,y),Vector2(x+w,y),Vector2(x+w,y+h-cut),Vector2(x+w-cut,y+h),Vector2(x,y+h)]),col)
+
+func line(a,b,c,w=2.):
+	draw_line(a,b,c,w,true)
+
+func hotkey(x,y,s,col=PALE):
+	draw_rect(Rect2(x,y,30,26),Color(col,.48),false,1.5)
+	txt(s,x+15,y+20,17,col,digits,1)
+
+func button(x,y,w,h,label,action,key="",main=false):
+	var r=Rect2(x,y,w,h)
+	var hover=r.has_point(pointer)
+	buttons.append([r,action])
+	var fg=INK if main or hover else PALE
+	slab(x,y,w,h,Color("ffdb80") if hover else (GOLD if main else GLASS))
+	if not main and not hover: box(x,y,3,h,Color(DIM,.53))
+	txt(label,x+24,y+h*.5+8,23,fg,heavy)
+	if key!="":
+		txt(key,x+w-26,y+h*.5+6,16,Color(fg,.78),digits,2)
+	elif main or hover:
+		line(Vector2(x+w-38,y+h*.5-6),Vector2(x+w-31,y+h*.5),fg,2.5)
+		line(Vector2(x+w-38,y+h*.5+6),Vector2(x+w-31,y+h*.5),fg,2.5)
+
+func _draw():
+	buttons.clear()
+	bounds=get_viewport_rect().size
+	ratio=minf(bounds.x/1600.,bounds.y/900.)
+	offset=(bounds-Vector2(1600,900)*ratio)*.5
+	pointer=local(get_viewport().get_mouse_position())
+	draw_set_transform(offset,0.,Vector2.ONE*ratio)
+	match game.mode:
+		game.TITLE: title()
+		game.PLAY: battle()
+		game.PAUSE: panel()
+		game.BOOK: handbook()
+		game.WIN,game.LOST: result()
+	if game.show_fps:txt("%d FPS"%roundi(Engine.get_frames_per_second()),36,22,16,MINT,digits,0,true)
+
+func overlay(c):
+	draw_rect(Rect2(-offset/ratio,bounds/ratio),c)
+
+func title():
+	var side=offset/ratio
+	draw_texture_rect(shade,Rect2(-side.x,-side.y,1050+side.x,900+side.y*2),false,Color(.006,.04,.074,.99))
+	draw_texture_rect(lower,Rect2(-side.x,623,1600+side.x*2,277+side.y),false,Color(.002,.026,.045,.95))
+	draw_texture_rect(emblem,Rect2(91,101,56,56),false)
+	txt("第  07  隔离区",164,126,20,PALE,heavy)
+	txt("QUARANTINE    /    07",164,149,15,GOLD,digits)
+	txt("害虫防御",84,291,120,PALE,heavy)
+	box(96,340,51,5,GOLD)
+	txt("S  W  A  R  M  F  A  L  L",167,353,29,GOLD,digits)
+	for i in 3:
+		var x=96+i*124
+		var r=Rect2(x,388,117,44)
+		var on=game.difficulty==i
+		var c=[MINT,GOLD,RED][i]
+		buttons.append([r,"difficulty"+str(i)])
+		slab(x,388,117,44,c if on else (Color("314755") if r.has_point(pointer) else GLASS),7.)
+		txt(str(i+1),x+20,416,16,INK if on else DIM,digits,1)
+		txt(game.LEVELS[i],x+66,417,19,INK if on else PALE,heavy,1)
+	txt(["热量、过热时长和技能冷却减半","标准热量与冷却    /    核心耐久 1800","核心耐久减半    /    900"][game.difficulty],96,462,17,PALE,normal,0,true)
+	button(96,481,365,70,"开始防御","begin","ENTER   ›",true)
+	button(96,565,365,60,"作战手册","book","F1")
+	button(96,638,365,60,"更换地形","map","R")
+	button(96,711,365,60,"退出游戏","quit")
+	txt("%s    /    地图种子  %05d"%[game.valley.REGIONS[game.map_id%3],game.map_id],97,838,18,DIM)
+	if game.best>0:txt("最高分    %06d"%game.best,97,868,16,GOLD)
+	settings(839)
+	
+func settings(y):
+	for a in [[908,"灵敏度  %.1f"%game.sensitivity,"sense"],[1080,"画质  "+["流畅","均衡","精细"][game.quality],"quality"],[1246,"声音  "+("关" if game.muted else "开"),"sound"]]:
+		var x=a[0]
+		var r=Rect2(x,y-28,145,42)
+		buttons.append([r,a[2]])
+		var hover=r.has_point(pointer)
+		box(x,y-27,145,40,Color(1,1,1,.17 if hover else .062))
+		txt(a[1],x+72,y,18,GOLD if hover else PALE,heavy,1)
+	txt("F11  全屏",1497,y,18,DIM,normal,2)
+
+func panel():
+	overlay(Color(.018,.046,.073,.81))
+	txt("防御暂停",800,228,64,PALE,heavy,1)
+	txt("S Y S T E M    /    P A U S E",800,274,19,GOLD,digits,1)
+	button(590,331,420,68,"继续防御","resume","ESC",true)
+	button(590,414,420,62,"作战手册","book","F1")
+	button(590,491,420,62,"重新开始","begin")
+	button(590,568,420,62,"返回主界面","menu")
+	settings(837)
+
+func handbook():
+	overlay(Color(.016,.047,.071,.95))
+	txt("作战手册",118,129,54,PALE,heavy)
+	txt("FIELD MANUAL    /    07",1480,124,19,GOLD,digits,2)
+	box(120,163,1360,2,Color(DIM,.32))
+	txt("防线规则",122,217,27,GOLD,heavy)
+	txt("六波共 924 只害虫，含虫后召唤的增援。每波结束修复 200 点耐久。",121,260,21)
+	txt("鼠标移动瞄准，左键持续射击，按住右键放大。中键或 C 转向最近威胁。",121,300,21)
+	txt("按 1 – 4 或 Tab 瞬切炮塔。其余三塔由 AI 就近攻击，所有炮塔独立散热。",121,340,21)
+	txt("滚轮或 [  ] 调整射速。波间按空格提前开战。当前难度    "+game.LEVELS[game.difficulty],121,380,21)
+	for i in 4:
+		var x=120+347*i
+		slab(x,423,321,108,Color(.14,.23,.26,.54))
+		box(x,423,321,3,Color(Tower.HUES[i]))
+		hotkey(x+17,445,str(i+1),Color(Tower.HUES[i]))
+		txt(Tower.TITLE[i],x+60,466,21,PALE,heavy)
+		txt(["范围空爆   /   300 – 1200 RPM","重型爆破   /   48 RPM","自动追踪   /   360 RPM","持续速射   /   900 – 3000 RPM"][i],x+18,506,17,DIM)
+	txt("准星指向目标后施放技能",121,590,26,GOLD,heavy)
+	txt("新威胁",1008,217,27,GOLD,heavy)
+	txt("飞蛾的迷雾会让被命中的塔停火 5 秒。",1008,260,21)
+	txt("自爆蚁冲击核心，蝗虫飞行喷毒、落地跳跃。",1008,300,21)
+	txt("虫后会召唤增援，制导毒刺会追踪当前塔。",1008,340,21)
+	txt("可击落菱形标出的毒刺和刺毛虫的飞刺。",1008,380,21)
+	for i in 3:
+		var y=636+i*46
+		hotkey(121,y-21,["Q","E","F"][i])
+		txt(game.SKILLS[i],170,y,21,PALE,heavy)
+		txt(["使害虫倒戈 10 秒，虫后免疫。标有「乱」的目标仍可手动攻击。","呼叫大型空中导弹，集中摧毁区域内的虫群。","呼叫 19 枚集束炸弹，覆盖大范围地面。"][i],341,y,20,DIM)
+		txt("冷却  %d 秒"%int(game.cooldown_for(i)),963,y,19,MINT)
+	button(1210,733,270,64,"返回","back","ESC",true)
+	txt("Esc  暂停        M  声音        F3  帧率        F11  全屏",121,809,18,DIM)
+
+func result():
+	overlay(Color(.017,.047,.072,.84))
+	var win=game.mode==game.WIN
+	draw_texture_rect(emblem,Rect2(750,91,100,100),false)
+	txt("防线守住了" if win else "基地已失守",800,287,69,PALE,heavy,1)
+	txt("SECTOR  SECURED" if win else "SIGNAL  LOST",800,335,22,GOLD if win else RED,digits,1)
+	for i in 4:
+		var x=320+i*320
+		txt(["防御波次","消灭害虫","玩家击杀","战斗得分"][i],x,438,21,DIM,normal,1)
+		txt([str(game.wave)+" / 6",str(game.kills),str(game.manual_kills),str(game.score)][i],x,507,56,PALE,digits,1)
+	box(239,552,1122,1,Color(DIM,.32))
+	txt("%s        本地最高分    %06d           核心耐久    %d%%"%[game.LEVELS[game.difficulty],game.best,roundi(game.hp/game.max_hp*100.)],800,611,22,GOLD,heavy,1)
+	txt("用时  %02d:%02d        虫后召唤  %d        成功自爆的蚂蚁  %d 只"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated],800,652,18,DIM,normal,1)
+	button(468,693,321,68,"再战一次","begin","ENTER",true)
+	button(810,693,321,68,"返回主界面","menu","ESC")
+
+
+func battle():
+	var side=offset/ratio
+	draw_texture_rect(vertical,Rect2(-side.x,-side.y,1600+side.x*2,160+side.y),false,Color(.008,.024,.044,.73))
+	draw_texture_rect(lower,Rect2(-side.x,709,1600+side.x*2,191+side.y),false,Color(.003,.024,.04,.89))
+	if game.damage_time>0:
+		var alpha=game.damage_time*.81
+		draw_texture_rect(shade,Rect2(-side.x,-side.y,391,900+2*side.y),false,Color(1,.098,.04,alpha))
+		draw_texture_rect(shade,Rect2(1600+side.x,-side.y,-391,900+2*side.y),false,Color(1,.098,.04,alpha))
+	# Wave progress and threat count
+	slab(36,31,289,84,GLASS)
+	box(36,31,4,84,GOLD)
+	txt("虫潮",58,70,22,GOLD,heavy)
+	txt("%02d"%game.wave,122,73,37,PALE,digits)
+	txt("/ 06",175,70,21,DIM,digits)
+	var count=game.remaining+game.bugs.size()
+	txt("剩余 %d"%count,306,69,16,PALE,normal,2)
+	bar(59,91,241,5,1.-float(count)/game.WAVES[game.wave-1],GOLD)
+	txt("%s    /    %02d:%02d"%[game.LEVELS[game.difficulty],int(game.elapsed/60),int(game.elapsed)%60],40,143,17,PALE,heavy,0,true)
+	slab(1306,31,258,84,GLASS)
+	txt("击杀",1327,65,17,DIM)
+	txt("%03d"%game.kills,1380,67,25,PALE,digits)
+	txt("%06d"%game.score,1544,71,33,GOLD,digits,2)
+	txt("F1  手册     /     ESC  暂停",1542,98,15,DIM,normal,2)
+	compass()
+	tags()
+	reticle()
+	if game.intermission>0:
+		center_note("区域肃清    /    下一波  %d s    [ 空格跳过 ]"%ceili(game.intermission),148,22)
+	elif game.banner_t>0:
+		center_note(game.banner,151,25)
+	elif is_instance_valid(game.queen):
+		slab(610,96,380,56,GLASS)
+		txt(Pest.NAMES[5],800,123,18,RED,heavy,1)
+		bar(625,134,350,5,game.queen.hp/game.queen.max_hp,RED)
+	var disabled=game.towers[game.selected].disabled
+	if disabled>0.:
+		var fog=Color(.48,.61,1.,minf(.3,disabled*.38))
+		draw_texture_rect(shade,Rect2(-side.x,-side.y,480,900+2*side.y),false,fog)
+		draw_texture_rect(shade,Rect2(1600+side.x,-side.y,-480,900+2*side.y),false,fog)
+		center_note("迷雾禁用    %.1f s    /    按 1 – 4 切换炮塔"%disabled,617,21)
+	elif game.tip_t>0:center_note(game.tip,670,18)
+	if game.chain>=2 and game.chain_t>0:
+		txt("× %d"%game.chain,1522,184,42,GOLD,digits,2,true)
+		txt("连续击杀",1522,212,17,PALE,heavy,2,true)
+	status()
+	equipment()
+	skills()
+
+func center_note(s,y,fs):
+	var w=heavy.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x+54
+	slab(800-w/2.,y-fs-10,w,fs+24,GLASS,9.)
+	box(800-w/2.,y-fs-10,3,fs+24,GOLD)
+	txt(s,800,y,fs,PALE,heavy,1)
+
+func compass():
+	var yaw=rad_to_deg(-game.heading)
+	for a in range(-140,141,5):
+		var x=800+(a-yaw)*6.5
+		if abs(x-800)>270: continue
+		var major=a%15==0
+		var col=Color(PALE,(1.-abs(x-800)/333.)*.84)
+		box(x,33,2,14 if major else 6,col)
+		if major:txt(str(posmod(a,360)) if a!=0 else "N",x,68,16,col,digits,1,true)
+	draw_colored_polygon(PackedVector2Array([Vector2(793,22),Vector2(807,22),Vector2(800,32)]),GOLD)
+	for e in game.bugs:
+		if e.charmed>0:continue
+		var diff=e.position-game.camera.position
+		var x=800+(rad_to_deg(atan2(diff.x,-diff.z))-yaw)*6.5
+		if abs(x-800)<270:draw_circle(Vector2(x,80),3.5 if diff.length()<18 else 2.4,RED if diff.length()<18 else GOLD)
+
+func tags():
+	var left=0
+	var right=0
+	var target=game.aim()[0]
+	for e in game.bugs:
+		var pt=local(game.camera.unproject_position(e.position))
+		if game.camera.is_position_behind(e.position):
+			pt.x=-1 if (e.position-game.camera.position).dot(game.camera.basis.x)<0. else 1601.
+		if pt.x<15 or pt.x>1585:
+			if e.charmed<=0:
+				if pt.x<15:left+=1
+				else:right+=1
+			continue
+		var dist=e.position.distance_to(game.camera.position)
+		var close=dist<16.
+		var ally=e.charmed>0
+		var col=VIOLET if ally else (RED if close else GOLD)
+		var y=local(game.camera.unproject_position(e.position+Vector3.UP*e.radius*1.15)).y-10
+		var x=pt.x
+		if e==target or ally or e.recent>0 or close or e.kind in [Pest.SPITTER,Pest.QUEEN,Pest.CATERPILLAR,Pest.MOSQUITO,Pest.MOTH,Pest.ANT,Pest.LOCUST]:
+			var w=83 if e==target else 49
+			var dy=clampf(y,103,706)
+			box(x-w*.5-2,dy-2,w+4,8,Color(INK,.85))
+			bar(x-w*.5,dy,w,4,e.hp/e.max_hp,col)
+			if pt.y>746 and close:
+				line(Vector2(x-6,dy+12),Vector2(x,dy+18),col,3.)
+				line(Vector2(x,dy+18),Vector2(x+6,dy+12),col,3.)
+			if ally:
+				draw_circle(Vector2(x,dy-24),17,Color(INK,.93))
+				draw_arc(Vector2(x,dy-24),16.,-PI*.5,-PI*.5+TAU*minf(1.,e.charmed*.1),36,VIOLET,2.4,true)
+				txt("乱",x,dy-17,20,VIOLET,heavy,1)
+			elif e.kind==Pest.CATERPILLAR and e.charge>.01:
+				txt("蓄刺",x,dy-9,17,RED,heavy,1,true)
+			elif e.kind==Pest.MOTH and e.mist_target>=0:
+				txt("迷雾  →  %02d"%int(e.mist_target+1),x,dy-10,17,VIOLET,heavy,1,true)
+			elif e.kind==Pest.ANT and dist<18.:
+				txt("自爆蚁",x,dy-10,16,RED,heavy,1,true)
+			elif e==target:
+				txt(Pest.NAMES[e.kind],x,dy-9,16,PALE,heavy,1,true)
+		else:
+			line(Vector2(x-5,y-4),Vector2(x,y),col)
+			line(Vector2(x,y),Vector2(x+5,y-4),col)
+	for spike in game.spines:
+		if spike.dead or game.camera.is_position_behind(spike.position):continue
+		var p=local(game.camera.unproject_position(spike.position))
+		if p.x<12. or p.x>1588. or p.y<48. or p.y>772.:continue
+		var guided=spike.kind==game.Arc.GUIDED
+		var c=GOLD if spike==target else (VIOLET if guided else Color("ff5263"))
+		var r=clampf(404./spike.position.distance_to(game.camera.position),16.,44.)
+		for i in 4:
+			var d=Vector2.UP.rotated(PI*.5*i)
+			var point=p+d*r
+			var edge=d.rotated(PI*.5)
+			for sign_x in [-1,1]:
+				var corner=point-d*7+edge*sign_x*7
+				line(point,corner,INK,4.)
+				line(point,corner,c,2.2)
+		txt("制导毒刺" if guided else "飞刺",p.x,p.y-r-7,15,c,heavy,1,true)
+	for n in [0,1]:
+		var count=left if n==0 else right
+		if count<=0:continue
+		var p=Vector2(20 if n==0 else 1580,444)
+		var s=1 if n==0 else -1
+		draw_colored_polygon(PackedVector2Array([p,p+Vector2(17*s,-17),p+Vector2(17*s,17)]),RED)
+		txt(str(count),p.x+35*s,p.y+7,20,PALE,digits,1,true)
+
+func reticle():
+	var p=Vector2(800,450)
+	var t=game.towers[game.selected]
+	var col=RED if t.locked>0 or t.disabled>0 else PALE
+	var w=13+game.recoil*590.
+	for i in 4:
+		var d=Vector2.RIGHT.rotated(i*PI*.5)
+		line(p+d*(w-1),p+d*(w+15),Color(INK,.79),5)
+		line(p+d*w,p+d*(w+14),col,2.3)
+		if game.hit_time>0:
+			var r=d.rotated(.785)
+			line(p+r*8,p+r*18,GOLD,3.)
+	draw_circle(p,4,Color(INK,.7))
+	draw_circle(p,2.3,MINT)
+	if t.heat>.02:
+		draw_arc(p,43.,.48,2.66,32,Color(INK,.69),5.,true)
+		draw_arc(p,43.,.48,.48+2.18*t.heat,32,RED if t.heat>.8 else GOLD,3.,true)
+	if game.zoom:draw_arc(p,129.,0.,TAU,96,Color(PALE,.28),1.5,true)
+	
+func status():
+	slab(36,762,299,109,GLASS)
+	var c=MINT if game.hp>game.max_hp*.32 else RED
+	draw_texture_rect(emblem,Rect2(53,779,48,48),false)
+	txt("核心耐久",113,810,19,PALE,heavy)
+	txt("%04d"%ceili(game.hp),313,814,34,c,digits,2)
+	for i in 17:
+		bar(56+i*15.5,835,13,12,game.hp/game.max_hp*17.-i,c)
+	
+func equipment():
+	var t=game.towers[game.selected]
+	var tint=Color(Tower.HUES[game.selected])
+	slab(659,714,282,44,GLASS)
+	txt("%d"%t.rate,774,745,26,tint,digits,2)
+	txt("RPM",783,744,15,DIM,digits)
+	txt("滚轮调速" if Tower.STEP[t.idx]>0 else "固定射速",917,743,16,PALE,normal,2)
+	for i in 4:
+		var x=364+i*208
+		var on=game.selected==i
+		var col=Color(Tower.HUES[i])
+		var a=game.towers[i]
+		slab(x,770,199,101,Color("123440") if on else GLASS)
+		box(x,770,199,4,col if on else Color(DIM,.24))
+		hotkey(x+14,785,str(i+1),col if on else DIM)
+		if a.disabled>0.:
+			txt("禁用",x+56,805,17,RED,heavy)
+			txt("%.1fs"%a.disabled,x+181,805,18,RED,digits,2)
+		else:txt("手动" if on else "AI  自卫",x+56,805,16,col if on else DIM,heavy)
+		if a.disabled>0.:box(x,770,199,4,RED)
+		elif a.locked>0:
+			txt("%.1fs"%a.locked,x+181,805,17,RED,digits,2)
+		elif not on and is_instance_valid(a.tracking):
+			draw_circle(Vector2(x+177,799),4,MINT)
+		txt(Tower.TITLE[i],x+14,839,20,PALE,heavy)
+		bar(x+15,852,167,5,a.heat,RED if a.locked>0 or a.heat>.8 else col)
+	
+func skills():
+	for i in 3:
+		var x=1213+i*119
+		var cd=game.cds[i]
+		var col=[VIOLET,GOLD,MINT][i] if cd<=0 else DIM
+		slab(x,762,111,109,GLASS)
+		hotkey(x+11,775,["Q","E","F"][i],col)
+		var p=Vector2(x+73,790)
+		if cd>0:txt("%.1f"%cd,p.x,p.y+8,23,col,digits,1)
+		elif i==0:
+			for j in 3:draw_arc(p,6+j*5,.33,5.94,30,col,2.1,true)
+			draw_circle(p,3,col)
+		elif i==1:
+			for j in [-1,1]:line(p+Vector2(10,j*3-10),p+Vector2(-10,-10*j+10),col,2.6)
+			line(p+Vector2(16,-16),p+Vector2(-10,10),col,2)
+		else:
+			for j in [-1,0,1]:
+				line(p+Vector2(j*11,-13),p+Vector2(j*11,6),col,2)
+				draw_circle(p+Vector2(j*11,9),3.3,col)
+		txt(["魅惑","天坠导弹","集束轰炸"][i],x+55,837,18,col,heavy,1)
+		bar(x+10,851,90,4,1.-cd/game.cooldown_for(i),col)

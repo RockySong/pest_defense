@@ -1,0 +1,7 @@
+.godot/
+build/
+/preview/
+export_credentials.cfg
+*.tmp
+*.log
+__pycache__/

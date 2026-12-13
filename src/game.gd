@@ -1,0 +1,979 @@
+extends Node3D
+
+const Swarm=preload("res://src/swarm.gd")
+const Valley=preload("res://src/valley.gd")
+const Pest=preload("res://src/pest.gd")
+const Tower=preload("res://src/tower.gd")
+const Arc=preload("res://src/flight.gd")
+const FX=preload("res://src/effects.gd")
+const Hud=preload("res://src/hud.gd")
+enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST }
+const CORE=1800.
+const WAVES=[90,114,144,168,192,216]
+const DENSITY=1.5
+const LEVELS=["简单","普通","困难"]
+var difficulty=1
+var max_hp=CORE
+var summoned=0
+var detonated=0
+const WAVE_NAMES=["初袭","地下奔流","毒雾来袭","甲壳洪流","天幕失守","虫后降临"]
+const DRAWS=[
+	[0,0,4,4,2,2,7,9,9],
+	[4,4,4,2,2,0,0,1,6,7,9,10],
+	[0,0,2,3,3,4,1,6,7,8,10,9],
+	[1,1,6,2,4,0,3,6,8,9,9,10],
+	[0,0,7,7,3,3,1,4,2,8,10,9,10],
+	[1,2,6,3,7,4,4,0,8,10,9,9]]
+const COOLDOWNS=[22.,32.,26.]
+const SKILLS=["信息素魅惑","天坠导弹","集束轰炸"]
+var valley
+var camera
+var fx
+var hud
+var mode=TITLE
+var previous=TITLE
+var timer=0.
+var report_fps=true
+var elapsed=0.
+var towers=[]
+var bugs=[]
+var flights=[]
+var spines=[]
+var intercepted=0
+var display=[]
+var selected=0
+var heading=0.
+var pitch=-.17
+var zoom=false
+var firing=false
+var fire_tap=false
+var show_fps=false
+var sensitivity=1.
+var recoil=0.
+var shake=0.
+var hit_time=0.
+var damage_time=0.
+var score=0
+var best=0
+var kills=0
+var manual_kills=0
+var wave=0
+var remaining=0
+var spawn_t=0.
+var intermission=0.
+var banner=""
+var banner_t=0.
+var tip=""
+var tip_t=0.
+var hp=CORE
+var cds=[0.,0.,0.]
+var music
+var channels=[]
+var snd={}
+var muted=false
+var quality=1
+var channel=0
+var chime_t=0.
+var queen
+var probe=false
+var bot
+var map_id=0
+var mouse_sway=Vector2.ZERO
+var last_source=-1
+var chain=0
+var chain_t=0.
+
+func _ready():
+	randomize()
+	get_tree().auto_accept_quit=false
+	get_viewport().size_changed.connect(fit_resolution)
+	probe="--verify" in OS.get_cmdline_user_args()
+	load_settings()
+	camera=Camera3D.new()
+	camera.fov=58
+	camera.near=.065
+	camera.far=460.
+	add_child(camera)
+	fx=FX.new()
+	add_child(fx)
+	set_map(52341 if probe else randi_range(10000,99999))
+	for i in 4:
+		var tower=Tower.new()
+		add_child(tower)
+		tower.install(i,self)
+		towers.append(tower)
+	create_audio()
+	hud=Hud.new()
+	hud.game=self
+	add_child(hud)
+	to_menu()
+	if probe:
+		difficulty=1
+		seed(13855)
+		bot=load("res://tests/check.gd").new()
+		add_child(bot)
+		bot.start(self)
+
+func load_settings():
+	var prefs=ConfigFile.new()
+	if prefs.load("user://settings.cfg")==OK:
+		best=prefs.get_value("game","best",0)
+		difficulty=clampi(prefs.get_value("game","difficulty",1),0,2)
+		muted=prefs.get_value("game","muted",false)
+		quality=prefs.get_value("game","quality",1)
+		sensitivity=prefs.get_value("game","sense",1.)
+
+func save_settings():
+	if probe:return
+	var c=ConfigFile.new()
+	c.set_value("game","best",best)
+	c.set_value("game","difficulty",difficulty)
+	c.set_value("game","muted",muted)
+	c.set_value("game","quality",quality)
+	c.set_value("game","sense",sensitivity)
+	c.save("user://settings.cfg")
+
+func create_audio():
+	for sound in ["ahead","nova","viper","swish","acid","air","boom","charm","lost","ping","pop","switch","warn","wave","win"]:
+		snd[sound]=load("res://sound/"+sound+".wav")
+	for i in 24:
+		var ch=AudioStreamPlayer.new()
+		add_child(ch)
+		channels.append(ch)
+	music=AudioStreamPlayer.new()
+	music.stream=load("res://sound/valley.ogg")
+	music.stream.loop=true
+	add_child(music)
+	music.volume_db=-14
+	if DisplayServer.get_name()!="headless":music.play()
+	AudioServer.set_bus_mute(0,muted)
+
+func sound(id,level=-8.,speed=1.):
+	if muted or (probe and DisplayServer.get_name()=="headless"): return
+	var ch=channels[channel]
+	ch.stream=snd[id]
+	ch.volume_db=level
+	ch.pitch_scale=speed
+	ch.play()
+	channel=(channel+1)%channels.size()
+
+func set_map(id):
+	if valley: valley.free()
+	valley=Valley.new()
+	add_child(valley)
+	map_id=id
+	valley.build(id)
+	apply_quality()
+
+func fit_resolution():
+	var window_height=maxf(1.,get_window().size.y)
+	get_viewport().scaling_3d_scale=clampf([690.,945.,1440.][quality]/window_height,.33,[.76,.94,1.][quality])
+
+func apply_quality():
+	fit_resolution()
+	get_viewport().msaa_3d=[0,1,2][quality]
+	valley.world_env.environment.glow_enabled=quality>0
+	for n in valley.get_children():
+		if n is DirectionalLight3D and n.light_energy>1: n.shadow_enabled=quality>0
+
+func clear_battle():
+	for e in bugs+display:
+		if is_instance_valid(e):e.free()
+	bugs.clear()
+	display.clear()
+	queen=null
+	for f in flights:f.deactivate()
+	flights.clear()
+	spines.clear()
+	intercepted=0
+	fx.reset()
+	for tower in towers:
+		tower.tracking=null
+		for light in tower.flashes:light.light_energy=0
+		tower.visible=false
+		tower.mount.visible=true
+		tower.hull.position=Vector3.ZERO
+		tower.hull.rotation=Vector3.ZERO
+
+func make_pest(k,p,factor=1.):
+	var e=Pest.new()
+	add_child(e)
+	e.setup(k,factor)
+	e.position=p
+	return e
+
+func to_menu():
+	clear_battle()
+	mode=TITLE
+	set_control(false)
+	camera.position=Vector3(0,6.35,-3.5)
+	camera.rotation=Vector3(-.122,0,0)
+	camera.fov=57
+	var actors=[
+		[Pest.MOTH,Vector3(3.02,6.56,-13.55),-.44,1.02],
+		[1,Vector3(4.31,1.61,-16.52),-.78,1.44],
+		[Pest.ANT,Vector3(7.32,1.27,-14.76),-.85,1.55],
+		[Pest.LOCUST,Vector3(-1.17,1.73,-14.8),.46,1.61],
+		[3,Vector3(.35,7.36,-17.3),-.6,.93],
+		[0,Vector3(11.21,8.84,-22.11),-.59,1.04],
+		[0,Vector3(-3.67,5.8,-21.12),-.47,1.1],
+		[0,Vector3(8.81,5.21,-21.12),-1.,.9]]
+	for data in actors:
+		var e=make_pest(data[0],data[1])
+		e.rotation.y=data[2]
+		e.scale*=data[3]
+		e.target=e.position
+		display.append(e)
+	music.volume_db=-12
+	tip_t=0
+
+func begin():
+	clear_battle()
+	selected=0
+	wave=0
+	elapsed=0
+	kills=0
+	manual_kills=0
+	score=0
+	summoned=0
+	detonated=0
+	max_hp=CORE*.5 if difficulty==2 else CORE
+	hp=max_hp
+	recoil=0
+	shake=0
+	hit_time=0
+	damage_time=0
+	tip_t=0
+	chain=0
+	chain_t=0
+	cds=[0.,0.,0.]
+	heading=0
+	pitch=-.168
+	camera.fov=58.
+	for t in towers:
+		t.visible=true
+		t.mount.visible=t.idx!=selected
+		t.shots=0
+		t.kills=0
+		t.sequence=0
+		t.rate=Tower.RATES[t.idx]
+		t.heat=0.
+		t.delay=0.
+		t.locked=0.
+		t.disabled=0.
+		t.heat_factor=.5 if difficulty==0 else 1.
+		t.auto_rest=0.
+		t.kick=0.
+		t.spin=0.
+		t.rotation=Vector3(-.16,0,0)
+	mode=PLAY
+	set_control(true)
+	update_camera(.01)
+	start_wave()
+	music.volume_db=-16
+
+func cooldown_for(i):
+	return COOLDOWNS[i]*(.5 if difficulty==0 else 1.)
+
+func start_wave():
+	wave+=1
+	remaining=WAVES[wave-1]
+	spawn_t=.15
+	intermission=0.
+	banner="第 %02d 波    /    %s"%[wave,WAVE_NAMES[wave-1]]
+	banner_t=2.55
+	sound("wave",-9.,1.+.035*wave)
+
+func finish(win):
+	mode=WIN if win else LOST
+	set_control(false)
+	sound("win" if win else "lost",-5.)
+	if win: score+=roundi(hp*2.)
+	best=maxi(score,best)
+	save_settings()
+
+func set_control(capture):
+	fire_tap=false
+	firing=false
+	zoom=false
+	mouse_sway=Vector2.ZERO
+	if not probe: Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
+
+func pause():
+	mode=PAUSE
+	set_control(false)
+	music.volume_db=-24.
+
+func resume():
+	mode=PLAY
+	set_control(true)
+	music.volume_db=-16.
+
+func notice(msg,secs=1.55):
+	tip=msg
+	tip_t=secs
+
+var closing=false
+func shutdown(code=0):
+	if closing:return
+	closing=true
+	set_process(false)
+	set_control(false)
+	music.stop()
+	for ch in channels:ch.stop()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().create_timer(.16).timeout
+	get_tree().quit(code)
+
+func _notification(what):
+	if what==NOTIFICATION_WM_CLOSE_REQUEST:shutdown()
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode==PLAY and not probe: pause()
+
+func _input(event):
+	if probe or closing:return
+	handle_input(event)
+
+func handle_input(event):
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k=event.physical_keycode
+		if k==KEY_F3:
+			show_fps=not show_fps
+			return
+		if k==KEY_F11:
+			var window=get_window()
+			window.mode=Window.MODE_WINDOWED if window.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+			return
+		if k==KEY_M:
+			option("sound")
+			return
+		if k==KEY_F1:
+			option("book")
+			return
+		if k==KEY_ESCAPE:
+			if mode==PLAY: pause()
+			elif mode==PAUSE: resume()
+			elif mode==BOOK: option("back")
+			elif mode in [WIN,LOST]: to_menu()
+			return
+		if mode!=PLAY:
+			if mode==TITLE and k>=KEY_1 and k<=KEY_3:option("difficulty"+str(k-KEY_1))
+			if k in [KEY_ENTER,KEY_KP_ENTER,KEY_SPACE]:
+				if mode==BOOK: option("back")
+				elif mode==PAUSE: resume()
+				else: begin()
+			if k==KEY_R and mode==TITLE: option("map")
+			return
+		if k>=KEY_1 and k<=KEY_4: switch_to(k-KEY_1)
+		if k==KEY_TAB: switch_to((selected+1)%4)
+		if k==KEY_Q: cast(0)
+		if k==KEY_E: cast(1)
+		if k==KEY_F: cast(2)
+		if k==KEY_C: center_threat()
+		if k==KEY_SPACE and intermission>0:start_wave()
+		if k==KEY_BRACKETLEFT: adjust_rate(-1)
+		if k==KEY_BRACKETRIGHT: adjust_rate(1)
+	if event is InputEventMouseMotion and mode==PLAY:
+		var speed=(.00082 if zoom else .00187)*sensitivity
+		heading=clampf(heading-event.relative.x*speed,-1.5,1.5)
+		pitch=clampf(pitch-event.relative.y*speed,-1.16,.97)
+		mouse_sway=(mouse_sway+event.relative*.00033).limit_length(.042)
+	if event is InputEventMouseButton:
+		if mode!=PLAY:
+			if event.pressed and event.button_index==MOUSE_BUTTON_LEFT:hud.click_at(event.position)
+			return
+		match event.button_index:
+			MOUSE_BUTTON_LEFT:
+				firing=event.pressed
+				if firing:fire_tap=true
+			MOUSE_BUTTON_RIGHT: zoom=event.pressed
+			MOUSE_BUTTON_MIDDLE: if event.pressed:center_threat()
+			MOUSE_BUTTON_WHEEL_UP: if event.pressed:adjust_rate(1)
+			MOUSE_BUTTON_WHEEL_DOWN: if event.pressed:adjust_rate(-1)
+
+func option(action):
+	sound("ping",-14.)
+	match action:
+		"difficulty0","difficulty1","difficulty2":
+			if mode==TITLE:
+				difficulty=int(action.right(1))
+				save_settings()
+		"begin": begin()
+		"map": set_map(randi_range(3334,33332)*3+(map_id+1)%3)
+		"quit": shutdown()
+		"menu": to_menu()
+		"resume": resume()
+		"book":
+			if mode==BOOK:
+				option("back")
+			else:
+				if mode==PLAY: pause()
+				previous=mode
+				mode=BOOK
+		"back": mode=previous
+		"sound":
+			muted=not muted
+			AudioServer.set_bus_mute(0,muted)
+			save_settings()
+		"quality":
+			quality=(quality+1)%3
+			apply_quality()
+			save_settings()
+		"sense":
+			sensitivity=.6 if sensitivity>1.5 else snappedf(sensitivity+.2,.1)
+			save_settings()
+
+func adjust_rate(step):
+	var t=towers[selected]
+	if Tower.STEP[selected]>0:
+		t.change(step)
+		sound("ping",-16.,.72+.38*t.rate/Tower.HIGH[selected])
+		notice("%d RPM"%t.rate,.68)
+	else:notice("当前塔为固定射速",.78)
+
+func switch_to(i):
+	if i==selected:return
+	var focus=aim()[1]
+	towers[selected].mount.visible=true
+	towers[selected].hull.position=Vector3.ZERO
+	towers[selected].auto_rest=0.
+	towers[selected].sequence=0
+	selected=i
+	towers[selected].mount.visible=false
+	point_at(focus)
+	recoil=0.
+	mouse_sway=Vector2.ZERO
+	update_camera(.01)
+	sound("switch",-9.,.9+.07*i)
+	notice("接管  %02d    /    %s"%[i+1,Tower.MODEL[i]],1.05)
+
+func point_at(p):
+	var d=p-towers[selected].origin
+	heading=clampf(atan2(-d.x,-d.z),-1.5,1.5)
+	pitch=clampf(atan2(d.y,Vector2(d.x,d.z).length()),-1.16,.97)
+
+func center_threat():
+	var e=closest(towers[selected].origin)
+	if e:point_at(e.position)
+	else:point_at(Vector3(0,1,-32))
+
+func update_camera(dt):
+	var t=towers[selected]
+	camera.position=t.origin
+	var r=Vector3(pitch+recoil,heading,0.)
+	if shake>.0001:
+		r+=Vector3(randf_range(-1,1),randf_range(-1,1),randf_range(-1,1))*shake
+	camera.rotation=r
+	camera.fov=lerpf(camera.fov,35. if zoom else 58.,1.-exp(-dt*16.))
+	t.rotation=camera.rotation
+	mouse_sway=mouse_sway.lerp(Vector2.ZERO,1.-exp(-dt*9.))
+	t.hull.position.x=-mouse_sway.x
+	t.hull.position.y=mouse_sway.y-.125-(58.-camera.fov)*.011
+	t.hull.position.y+=sin(elapsed*2.2)*.008
+
+func _process(delta):
+	var dt=minf(.09,delta)
+	timer+=dt
+	if report_fps and timer>4.0:
+		report_fps=false
+		print("Swarmfall | ",get_window().size," | ",Engine.get_frames_per_second()," FPS | focused=",get_window().has_focus())
+	if mode==TITLE or (mode==BOOK and previous==TITLE):
+		for e in display:
+			e.animate(dt,true)
+			if e.flying:
+				e.position=e.target+Vector3(.144*sin(timer*1.41+e.phase),.138*sin(timer*1.67+e.phase),.093*cos(timer))
+				e.rotation.z=.09*sin(timer*1.61+e.phase)
+		camera.rotation.y=.018*sin(timer*.28)
+	elif mode==PLAY:
+		tick(dt)
+	hud.queue_redraw()
+
+func tick(dt):
+	elapsed+=dt
+	chain_t-=dt
+	if chain_t<=0:chain=0
+	recoil=move_toward(recoil,0.,dt*.12)
+	shake=move_toward(shake,0.,dt*.088)
+	hit_time-=dt
+	damage_time-=dt
+	chime_t-=dt
+	banner_t-=dt
+	tip_t-=dt
+	for i in 3: cds[i]=maxf(0.,cds[i]-dt)
+	if not probe:
+		heading=clampf(heading+(float(Input.is_key_pressed(KEY_LEFT))-float(Input.is_key_pressed(KEY_RIGHT)))*dt*1.32,-1.5,1.5)
+		pitch=clampf(pitch+(float(Input.is_key_pressed(KEY_UP))-float(Input.is_key_pressed(KEY_DOWN)))*dt,-1.16,.97)
+	fx.tick(dt)
+	update_camera(dt)
+	direct_wave(dt)
+	if mode!=PLAY:return
+	for e in bugs:
+		if not e.dead: invasion(e,dt)
+	for tower in towers:
+		operate(tower,dt)
+	move_flights(dt)
+	fire_tap=false
+	for i in range(bugs.size()-1,-1,-1):
+		var e=bugs[i]
+		if e.dead:
+			if e==queen:queen=null
+			bugs.remove_at(i)
+			e.queue_free()
+	if hp<=0:finish(false)
+
+func group_interval():
+	return (randf_range(2.01,2.66)-wave*.025+maxi(0,wave-3)*.084)/DENSITY
+
+func direct_wave(dt):
+	if intermission>0:
+		intermission-=dt
+		if intermission<=0:start_wave()
+		return
+	Swarm.queen_tick(self,dt)
+	if remaining>0:
+		spawn_t-=dt
+		if spawn_t<=0:
+			var n=mini(remaining,randi_range(2,4)+(1 if wave>3 else 0))
+			var lane=randi_range(1,5)
+			if remaining==WAVES[wave-1]: lane=3
+			for j in n:
+				var k=DRAWS[wave-1].pick_random()
+				if remaining==WAVES[wave-1]:
+					if wave==1:k=Pest.MOSQUITO
+					if wave==2:k=Pest.CATERPILLAR
+					if wave==3:k=Pest.MOTH
+					if wave==6:k=Pest.QUEEN
+				if remaining==WAVES[wave-1]-1:
+					if wave==1:k=Pest.ANT
+					if wave==2:k=Pest.LOCUST
+				var li=lane if j>0 else clampi(lane+randi_range(-2,2),0,6)
+				if remaining==WAVES[wave-1]: li=3
+				spawn(k,li)
+				remaining-=1
+			spawn_t+=group_interval()
+	elif bugs.is_empty() and not flights.any(func(f):return f.owner==-2):
+		if wave==WAVES.size():finish(true)
+		else:
+			intermission=6.
+			hp=minf(max_hp,hp+200.)
+			sound("wave",-12.,1.31)
+
+func spawn(k,lane,near_queen=null):
+	var p=valley.nests[lane]
+	if near_queen!=null:p=near_queen
+	else:p+=(Vector3(randf_range(-1.85,1.85),0,randf_range(.0,1.7))-p.normalized()*3.6)*Valley.EXTENT
+	var e=make_pest(k,p,1.+(wave-1)*.052)
+	if k==Pest.QUEEN: queen=e
+	e.position.y=e.altitude if e.flying else valley.height(p.x,p.z)+e.footing()
+	var goal=Vector3(randf_range(-5.7,5.7),0,-randf_range(8.4,10.6))
+	if k==Pest.ANT:goal=Vector3(randf_range(-1.,1.),0,-4.8)
+	if k==Pest.MOTH:goal=Vector3(Tower.STATIONS.pick_random(),0,-10.5)
+	if k==Pest.LOCUST:e.air_time=randf_range(2.9,4.26)
+	if k==Pest.SPITTER: goal=p.lerp(goal,.71)
+	if k==Pest.CATERPILLAR:
+		goal=p.lerp(goal,.765)
+		e.cooldown=2.1
+	e.last_position=e.position
+	e.flight_center=e.position
+	if e.flying:goal.y=randf_range(4.1,7.8)
+	e.target=goal
+	e.rotation.y=atan2(goal.x-p.x,goal.z-p.z)
+	bugs.append(e)
+	fx.impact(e.position,FX.FIRE,1.24)
+	return e
+
+func closest(pos):
+	var best_d=INF
+	var result=null
+	for e in bugs:
+		if e.dead or e.charmed>0:continue
+		var d=pos.distance_squared_to(e.position)
+		if d<best_d:
+			best_d=d
+			result=e
+	return result
+
+func invasion(e,dt):
+	e.last_position=e.position
+	e.animate(dt)
+	e.cooldown-=dt
+	if e.charmed>0:
+		e.charmed=maxf(0.,e.charmed-dt)
+		e.charge=0.
+		var foe=closest(e.position)
+		if foe and foe!=e:
+			var dir=foe.position-e.position
+			e.rotation.y=lerp_angle(e.rotation.y,atan2(dir.x,dir.z),minf(1,dt*9.))
+			if dir.length()>6.:
+				e.position+=dir.normalized()*dt*e.move_speed*1.3
+			if e.cooldown<=0:
+				send_flight(Arc.HEX,e.position,foe.position,clampf(dir.length()/31.,.22,1.26),59.+Pest.DAMAGE[e.kind],0.,-1,foe)
+				e.cooldown=.69
+		if e.kind==Pest.MOSQUITO:e.flight_center=e.position
+		if not e.flying:e.position.y=valley.height(e.position.x,e.position.z)+e.footing()
+		return
+	if e.kind==Pest.LOCUST:
+		Swarm.locust(self,e,dt)
+		return
+	var v=e.target-e.position
+	v.y=0
+	var d=v.length()
+	if e.kind==Pest.MOSQUITO:
+		d=e.weave(dt)
+	elif d>.34:
+		var dir=v/d
+		e.position+=dir*minf(d,e.move_speed*dt)
+		e.position+=dir.cross(Vector3.UP)*cos(e.clock*2.45+e.phase)*dt*minf(d,e.move_speed*.25)
+		e.rotation.y=lerp_angle(e.rotation.y,atan2(dir.x,dir.z),minf(1,dt*6.))
+	if e.flying and e.kind!=Pest.MOSQUITO:
+		e.position.y=lerpf(e.target.y,e.altitude,minf(d/24.,1.))+.62*sin(e.clock*2.26+e.phase)
+	elif not e.flying:
+		e.position.y=valley.height(e.position.x,e.position.z)+e.footing()
+	if e.kind==Pest.ANT:
+		Swarm.ant(self,e,d)
+		return
+	if e.kind==Pest.MOTH:
+		Swarm.moth(self,e,d)
+		return
+	if e.kind==Pest.CATERPILLAR:
+		if d>14.:e.cooldown=maxf(e.cooldown,1.)
+		e.charge=clampf(1.-e.cooldown/.85,0.,1.)
+		if e.cooldown<=0:
+			fire_spine(e)
+			e.cooldown=3.68
+		return
+	if d<.65:
+		e.rotation.y=lerp_angle(e.rotation.y,atan2(-e.position.x,-e.position.z),minf(1,dt*6.))
+		if e.cooldown<=0:
+			if e.kind==Pest.SPITTER or e.kind==Pest.QUEEN:
+				send_flight(Arc.ACID,e.position,towers[selected].origin-Vector3(0,1.8,1.2),2.14,Pest.DAMAGE[e.kind],0.,-2)
+				sound("acid",-15.)
+				e.cooldown=2.54
+			else:
+				e.thorax.rotation.x=-.5
+				base_hit(Pest.DAMAGE[e.kind])
+				fx.beam(e.position,Vector3(e.position.x*.53,3.41,-4.8),Color("ff5035"),.086,.19)
+				e.cooldown=1.51
+	e.thorax.rotation.x=lerpf(e.thorax.rotation.x,0.,minf(dt*6.,1.))
+
+
+func fire_spine(e):
+	var p=e.position+Vector3.UP*1.34*Pest.BODY_SCALE
+	var end=towers[selected].origin-Vector3(0,1.65,1.1)
+	var f=send_flight(Arc.SPINE,p,end,clampf(p.distance_to(end)/13.6,1.52,2.72),Pest.DAMAGE[Pest.CATERPILLAR],0.,-2)
+	f.make_spine(fx)
+	spines.append(f)
+	fx.impact(p,f.color,1.32)
+	sound("swish",-12.,1.32)
+	return f
+
+func aim():
+	var pos=camera.position
+	var dir=-camera.basis.z
+	var target=null
+	var depth=119.
+	var focus=Vector3.ZERO
+	for e in bugs:
+		if e.dead:continue
+		var v=e.position-pos
+		var along=v.dot(dir)
+		if along>0. and along<depth and (v-dir*along).length()<=e.radius+along*.012:
+			target=e
+			focus=e.position
+			depth=along
+		for seg in e.segments:
+			v=seg.global_position-pos
+			along=v.dot(dir)
+			if along>0. and along<depth and (v-dir*along).length()<=seg.scale.x*Pest.BODY_SCALE+.012*along:
+				target=e
+				focus=seg.global_position
+				depth=along
+	for spike in spines:
+		if spike.dead:continue
+		var v=spike.position-pos
+		var along=v.dot(dir)
+		if along>0. and along<depth and (v-dir*along).length()<=spike.radius+.02*along:
+			target=spike
+			focus=spike.position
+			depth=along
+	if target:return [target,focus]
+	if dir.y<-.01:
+		depth=clampf(-pos.y/dir.y,4.,92.)
+		for j in 2:
+			var pt=pos+dir*depth
+			depth=clampf((valley.height(pt.x,pt.z)-pos.y)/dir.y,4.,64.)
+	return [null,pos+dir*depth]
+
+func operate(t,dt):
+	t.cycle(dt)
+	if t.disabled>0.:
+		t.tracking=null
+		return
+	var auto_fire=t.idx!=selected
+	var target
+	var p
+	if auto_fire:
+		target=closest(t.origin)
+		t.tracking=target
+		if not target:return
+		p=target.position
+		var dir=p-t.origin
+		t.rotation=Vector3(atan2(dir.y,Vector2(dir.x,dir.z).length()),atan2(-dir.x,-dir.z),0)
+		if t.auto_rest>0:return
+	elif not firing and not fire_tap:return
+	if t.locked>0:return
+	while t.delay<=0. and t.locked<=0. and (not auto_fire or t.auto_rest<=0):
+		if auto_fire:
+			if target.dead:
+				target=closest(t.origin)
+				if not target:return
+				p=target.position
+		else:
+			var focus=aim()
+			target=focus[0]
+			p=focus[1]
+			if t.idx==2 and not target:
+				var best_angle=.89
+				for e in bugs:
+					if e.dead or e.charmed>0: continue
+					var angle=-camera.basis.z.dot((e.position-camera.position).normalized())
+					if angle>best_angle:
+						best_angle=angle
+						target=e
+						p=e.position
+		var muzzle=t.discharge(auto_fire)
+		shoot(t,muzzle,p,target,auto_fire)
+		if not auto_fire and not firing:break
+		if not auto_fire and t.locked>0:
+			notice("过热  /  正在冷却",1.45)
+			sound("warn",-11.)
+
+func shoot(t,muzzle,p,target,auto_fire):
+	var i=t.idx
+	var col=Color(Tower.HUES[i])
+	var power=Tower.FORCE[i]*(.44 if auto_fire else 1.23)
+	var width=[.034,.11,.075,.021][i]*(.65 if auto_fire else 1.)
+	if not auto_fire:
+		shake=maxf(shake,[.0019,.013,.0024,.0015][i])
+		recoil=minf(.025,recoil+[.003,.023,.002,.0009][i])
+	if i!=3 or t.shots%3==1:
+		sound(["ahead","nova","swish","viper"][i],[-11.,-5.,-12.,-13.][i]-(12. if auto_fire else 0.),randf_range(.89,1.1))
+	fx.emit("orb",muzzle,col,Vector3.ONE*(width*2.1+.048),.053,.51,.9)
+	var dist=muzzle.distance_to(p)
+	# Every shot produces a separate flight and trail, including both STREAM sides.
+	if target is Arc:
+		var u=(target.t+dist/[61.,45.,34.,69.][i])/target.duration
+		p=target.sample(minf(u,1.))
+		dist=muzzle.distance_to(p)
+	match i:
+		0:send_flight(Arc.BURST,muzzle,p,clampf(dist/61.,.09,1.34),power,3.55,i,null,not auto_fire)
+		1:send_flight(Arc.HEAVY,muzzle,p,clampf(dist/45.,.16,1.78),power,5.62,i,null,not auto_fire)
+		2:send_flight(Arc.SEEKER,muzzle,p,clampf(dist/34.,.28,1.78),power,3.37,i,target,not auto_fire)
+		3:send_flight(Arc.STREAM,muzzle,p,clampf(dist/69.,.075,1.26),power,0.,i,null,not auto_fire)
+
+func send_flight(kind,a,b,duration,power,radius,owner,follow=null,manual=false):
+	var f=Arc.new(kind,a,b,duration,power,radius,owner,follow,manual)
+	flights.append(f)
+	return f
+
+func intercept(spike):
+	if spike.dead:return
+	spike.deactivate()
+	intercepted+=1
+	score+=25
+	hit_time=.2
+	fx.burst(spike.position,FX.ICE,1.6)
+	sound("ping",-9.,1.43)
+	notice("毒刺击落   +25" if spike.kind==Arc.GUIDED else "飞刺击落   +25",.79)
+
+func can_hit(e,manual):
+	return is_instance_valid(e) and not e.dead and (manual or (not e is Arc and e.charmed<=0.))
+
+# Test the relative motion over the whole frame so crossing objects can't skip each other.
+func crosses(f,old_point,new_point,radius):
+	var a=f.previous-old_point
+	var b=f.position-new_point
+	var path=b-a
+	var u=clampf(-a.dot(path)/maxf(.000001,path.length_squared()),0.,1.)
+	return (a+path*u).length_squared()<=radius*radius
+
+func first_contact(f):
+	var result=null
+	var nearest=INF
+	for e in bugs:
+		if not can_hit(e,f.manual):continue
+		var padding=.19 if f.kind==Arc.STREAM else .29
+		var hit=crosses(f,e.last_position,e.position,e.radius+padding)
+		if not hit:
+			for seg in e.segments:
+				var p=seg.global_position
+				if crosses(f,p+e.last_position-e.position,p,seg.scale.x*Pest.BODY_SCALE+padding):
+					hit=true
+					break
+		if hit:
+			var d=f.previous.distance_squared_to(e.position)
+			if d<nearest:
+				nearest=d
+				result=e
+	return result
+
+func move_flights(dt):
+	# Advance incoming thorns alongside the player's effects. Resolve interceptions
+	# before the base damage step, regardless of the order of the objects.
+	for f in flights:
+		if f.kind==Arc.GUIDED:
+			var target=towers[selected].origin-Vector3(0,1.63,1.25)
+			f.b=f.b.move_toward(target,dt*18.)
+		if f.kind in [Arc.SPINE,Arc.GUIDED]:f.advance(dt)
+	for f in flights:
+		if f.kind in [Arc.SPINE,Arc.GUIDED] or f.dead:continue
+		if f.kind==Arc.SEEKER or f.kind==Arc.HEX:
+			if not can_hit(f.follow,f.manual):
+				f.follow=closest(f.b) if f.kind==Arc.SEEKER else null
+			if is_instance_valid(f.follow):f.b=f.b.move_toward(f.follow.position,dt*22.)
+		f.advance(dt)
+		if f.t<0:continue
+		if f.owner==-2:continue
+		if f.manual:
+			for spike in spines:
+				if not spike.dead and crosses(f,spike.previous,spike.position,spike.radius+.33):
+					intercept(spike)
+					f.dead=true
+					break
+		var target=null
+		if not f.dead and f.kind in [Arc.BURST,Arc.STREAM,Arc.HEAVY,Arc.SEEKER]:
+			target=first_contact(f)
+		var at_ground=f.position.y<=valley.height(f.position.x,f.position.z)
+		if f.dead or target or at_ground or f.t>=f.duration:
+			f.dead=true
+			match f.kind:
+				Arc.STREAM,Arc.BURST:
+					fx.impact(f.position,f.color,.71 if target else .42)
+					if target:hurt(target,f.power,f.owner,f.manual)
+					if f.kind==Arc.BURST:
+						fx.emit("ring",f.position,f.color,Vector3.ONE*.39,.2,4.,.49)
+						for e in bugs:
+							if e!=target and can_hit(e,f.manual) and e.position.distance_to(f.position)<f.r:
+								hurt(e,f.power*.42,f.owner,f.manual)
+						if f.manual:clear_spines(f.position,f.r)
+				Arc.HEX:
+					if can_hit(f.follow,false) and f.follow.position.distance_to(f.position)<f.follow.radius+1.:
+						hurt(f.follow,f.power,-1,false)
+					fx.impact(f.position,FX.MAGIC,1.24)
+				_:
+					blast(f.position,f.r,f.power,f.owner,f.manual)
+		f.draw_trail(fx)
+	for i in range(flights.size()-1,-1,-1):
+		var f=flights[i]
+		if f.owner==-2 and not f.dead:
+			f.draw_trail(fx)
+			if f.t>=f.duration:
+				if f.kind==Arc.MIST:
+					var tower=towers[f.tower_id]
+					tower.disabled=5.
+					tower.tracking=null
+					fx.mist(f.position,2.22)
+					sound("warn",-10.,.78)
+					notice("%02d 号塔被迷雾禁用"%int(f.tower_id+1))
+				else:
+					base_hit(f.power)
+					fx.burst(f.position,f.color,1.73)
+				f.deactivate()
+		if f.dead:
+			if f.kind in [Arc.SPINE,Arc.GUIDED]:spines.erase(f)
+			flights.remove_at(i)
+
+func clear_spines(p,r):
+	for spike in spines:
+		if not spike.dead and spike.position.distance_to(p)<=r:intercept(spike)
+
+func blast(p,r,power,owner,manual):
+	if manual:clear_spines(p,r)
+	for e in bugs:
+		if not can_hit(e,manual):continue
+		var d=maxf(0.,e.position.distance_to(p)-e.radius)
+		for seg in e.segments:d=minf(d,p.distance_to(seg.global_position)-seg.scale.x*Pest.BODY_SCALE)
+		if d<=r: hurt(e,power*(1.-.58*maxf(d,0.)/r),owner,manual)
+	fx.burst(p,FX.FIRE,r*.81)
+	if r>4 or owner<0:
+		shake=maxf(shake,minf(r*.0014,.022))
+		sound("boom",-6. if r>10 else -13.,randf_range(.78,1.14))
+
+func hurt(e,power,owner,manual=true):
+	if e.dead or (e.charmed>0 and not manual):return
+	e.hp-=power
+	e.recent=1.67
+	e.pulse=.066
+	if manual: hit_time=.12
+	if e.hp<=0:
+		e.dead=true
+		if owner>=0:towers[owner].kills+=1
+		last_source=owner
+		kills+=1
+		if manual:
+			manual_kills+=1
+			chain+=1
+			chain_t=2.48
+			hit_time=.235
+			if chime_t<=0:
+				chime_t=.09
+				sound("ping",-16.,1.+minf(.7,chain*.048))
+		score+=Pest.SCORE[e.kind]+(mini(chain,10)*5 if manual else 0)
+		sound("pop",-13. if manual else -20.,randf_range(.83,1.4))
+		fx.scatter_shell(e.position,e.radius)
+		fx.burst(e.position,FX.LIME if e.kind==Pest.SPITTER else Color("ff5932"),e.radius*1.42)
+		for j in 4:
+			var p=e.position
+			fx.emit("orb",p,FX.FIRE,Vector3.ONE*.054,.48,-.67,.72,Vector3(randf_range(-3,3),randf_range(0,4),randf_range(-3,3)))
+
+func base_hit(amount):
+	hp=maxf(0.,hp-amount)
+	if damage_time<=.04:sound("warn",-10.,.76)
+	shake=maxf(shake,.009)
+	damage_time=.43
+
+func cast(i):
+	if cds[i]>0:
+		notice("%s   %.1f s"%[SKILLS[i],cds[i]],.86)
+		return
+	var focus=aim()
+	var p=focus[1]
+	if not focus[0]:
+		var d=-camera.basis.z
+		p=camera.position+d*minf(68.,camera.position.distance_to(p))
+		p.y=clampf(p.y,1.2,9.2)
+	p.z=minf(p.z,-7.5)
+	var ground=Vector3(p.x,valley.height(p.x,p.z)+.39,p.z)
+	match i:
+		0:
+			var n=0
+			for e in bugs:
+				if e.dead or e.kind==Pest.QUEEN:continue
+				if e.position.distance_to(p)<11.5:
+					e.charmed=10.
+					e.cooldown=.1
+					e.recent=10.
+					n+=1
+			if n==0:
+				notice("范围内没有可魅惑的害虫",1.25)
+				return
+			fx.burst(p,FX.MAGIC,5.4)
+			fx.circle(ground,FX.MAGIC,11.5,1.52)
+			notice("魅惑成功  × %d    /    持续 10 秒"%n)
+			sound("charm",-7.)
+		1:
+			fx.circle(ground,FX.FIRE,14.,1.75)
+			send_flight(Arc.SKY,p+Vector3(12,56,-11),p,1.64,1450.,14.,-1,null,true)
+			notice("天坠导弹  /  已锁定区域")
+			sound("air",-4.)
+		2:
+			fx.circle(ground,Color("ffdc51"),15.,2.64)
+			for j in 19:
+				var offset=Vector3.RIGHT.rotated(Vector3.UP,j*2.39996)*sqrt(float(j))*3.0
+				var q=ground+offset
+				q.y=valley.height(q.x,q.z)+2.52
+				send_flight(Arc.CLUSTER,q+Vector3(-18,25,-7),q,1.18,292.,6.88,-1,null,true)
+				flights.back().t=-j*.075
+			sound("air",-6.,1.23)
+			notice("集束轰炸  /  已锁定区域")
+	cds[i]=cooldown_for(i)

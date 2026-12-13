@@ -1,0 +1,169 @@
+extends Node3D
+const F=preload("res://src/forge.gd")
+const TITLE=["35 mm  AHEAD","88 mm  加农炮","微型速射导弹","14.5 mm  加特林"]
+const MODEL=["AHEAD 机炮塔","加农炮塔","微型速射导弹塔","加特林机枪塔"]
+const RATES=[750,48,360,1800]
+const LOW=[300,48,360,900]
+const HIGH=[1200,48,360,3000]
+const STEP=[150,0,0,300]
+const FORCE=[26.,316.,64.,13.]
+const HEAT=[.046,.28,.105,.019]
+const HUES=["47edff","ffaf42","90f682","ff6355"]
+const STATIONS=[-2.55,2.55,7.65,-7.65]
+var idx=0
+var rate=0
+var heat=0.
+var delay=0.
+var locked=0.
+var heat_factor=1.
+var disabled=0.
+var kick=0.
+var spin=0.
+var shots=0
+var kills=0
+var tracking
+var flashes=[]
+var rotors=[]
+var mount
+var hull
+var accent
+var paint
+var side=1
+var dark=Color("101a26")
+var steel=Color("384f62")
+var trim=Color("9eb4bc")
+var white=Color("cedbcf")
+var stripe=Color("ff961b")
+var origin=Vector3.ZERO
+var auto_rest=0.
+var sequence=0
+
+func install(i,parent):
+	idx=i
+	rate=RATES[i]
+	origin=Vector3(STATIONS[i],6.45,0)
+	accent=Color(HUES[i])
+	paint=Color(["247b89","ae4931","587267","454a69"][i])
+	position=origin
+	hull=Node3D.new()
+	add_child(hull)
+	var g=F.new()
+	g.rod(Vector3(0,-6.81,0),Vector3(0,-1.08,0),2.16,dark,1,12)
+	g.rod(Vector3(0,-1.56,0),Vector3(0,-1.39,0),2.21,accent,2,12)
+	g.rod(Vector3(0,-1.39,0),Vector3(0,-.88,0),2.26,steel,1,12)
+	mount=g.finish(parent,origin)
+	for s in [-1,1]:
+		build_unit(g,s)
+	g.finish(hull,Vector3.ZERO,false)
+	for s in [-1,1]:
+		var light=OmniLight3D.new()
+		light.light_color=Color("ffb241") if idx!=2 else accent
+		light.omni_range=3.5
+		light.light_energy=0.
+		light.position=Vector3(s*.67,-.32,-2.72)
+		hull.add_child(light)
+		flashes.append(light)
+
+func build_unit(g,s):
+	var x=s*.88
+	var p=Vector3(x,-.65,-1.52)
+	var r=Basis(Vector3.UP,s*.093)
+	g.xform=Transform3D(r,p)
+	g.block(Vector3(0,-.18,.15),Vector3(.86,.53,1.53),.111,dark)
+	g.block(Vector3(0,-.15,.15),Vector3(.903,.35,1.19),.08,steel)
+	g.block(Vector3(0,.013,-.12),Vector3(.715,.53,1.21),.112,paint)
+	if idx==1:
+		g.block(Vector3(0,.24,-.183),Vector3(.444,.248,.865),.069,paint)
+		g.box(Vector3(0,.372,-.22),Vector3(.16,.017,.676),stripe,1)
+	elif idx==3:
+		for z in 4:
+			g.rod(Vector3(-.306,.305,-.38+z*.151),Vector3(.306,.305,-.38+z*.151),.044,trim,1,8)
+	elif idx==2:
+		for n in [-1,1]:g.block(Vector3(.186*n,.29,-.44),Vector3(.233,.15,.557),.054,paint)
+	g.block(Vector3(0,.027,-.65),Vector3(.763,.552,.20),.093,dark)
+	g.block(Vector3(0,.027,-.544),Vector3(.766,.554,.042),.093,stripe)
+	g.block(Vector3(0,.028,.38),Vector3(.74,.57,.168),.09,trim)
+	g.block(Vector3(0,.035,.476),Vector3(.696,.491,.095),.088,dark)
+	g.block(Vector3(0,.027,.535),Vector3(.625,.43,.046),.07,paint)
+	for k in 6:
+		g.block(Vector3(.045*s,.292,.242-.093*k),Vector3(.348,.042,.052),.013,dark)
+	for j in [-1,1]:
+		g.block(Vector3(j*.26,.265,-.074),Vector3(.062,.082,.811),.015,steel)
+		g.box(Vector3(j*.26,.309,-.002),Vector3(.036,.012,.452),accent,2)
+		g.box(Vector3(.36*j,.052,.064),Vector3(.044,.151,.43),dark,1)
+		g.box(Vector3(.385*j,.064,.077),Vector3(.011,.033,.34),accent,2)
+		for k in [-1,1]:
+			g.rod(Vector3(.236*j,.027+k*.14,.556),Vector3(.236*j,.027+k*.14,.572),.026,trim,1,6)
+	g.block(Vector3(0,.102,.571),Vector3(.348,.145,.018),.017,dark)
+	for k in 5:
+		g.box(Vector3(-.128+k*.064,.102,.585),Vector3(.039,.074,.018),accent if k<4 else stripe,2)
+	g.box(Vector3(.0,-.076,.566),Vector3(.17,.033,.017),white,1)
+	for j in 4:
+		g.box(Vector3(-s*.355,-.042,.34-j*.129),Vector3(.036,.215,.042),stripe,1,Basis(Vector3.RIGHT,.47))
+	if idx==2:
+		g.block(Vector3(.0,.04,-.93),Vector3(.814,.691,.73),.117,paint)
+		g.block(Vector3(.0,.04,-1.31),Vector3(.842,.718,.18),.131,steel)
+		for y in [-1,1]:
+			for k in [-1,1]:
+				g.rod(Vector3(.19*k,.042+.159*y,-1.27),Vector3(.19*k,.042+.159*y,-1.61),.146,dark,1,10)
+				g.rod(Vector3(.19*k,.042+.159*y,-1.49),Vector3(.19*k,.042+.159*y,-1.54),.152,accent,2,10)
+		for k in 3:
+			g.block(Vector3(0,.397,-1.21+k*.172),Vector3(.54,.06,.066),.028,trim)
+	else:
+		var w=[.143,.232,0,.173][idx]
+		g.rod(Vector3(0,0,-.54),Vector3(0,0,-1.13),w*1.32,steel,1,12)
+		for j in 3: g.rod(Vector3(0,0,-.75-j*.115),Vector3(0,0,-.805-j*.115),w*1.41,dark,1,12)
+		if idx==3:
+			var disk=F.new()
+			for j in 6:
+				var a=Vector3(.116,0,0).rotated(Vector3.BACK,TAU*j/6.)
+				disk.rod(a,a+Vector3(0,0,-1.2),.048,trim,1,8)
+			for z in [-.38,-1.02]:
+				disk.rod(Vector3(0,0,z),Vector3(0,0,z-.076),.195,steel,1,12)
+			rotors.append(disk.finish(hull,p+r*Vector3(0,0,-.98),false))
+			rotors.back().basis=r
+		else:
+			g.rod(Vector3(0,0,-1.05),Vector3(0,0,-2.21),w*.79,dark,1,12)
+			g.rod(Vector3(0,0,-1.13),Vector3(0,0,-1.65),w*.93,steel,1,12)
+			for z in [-1.07,-1.27,-1.57,-1.86]:
+				g.rod(Vector3(0,0,z),Vector3(0,0,z-.057),w*1.05,accent if z==-1.07 else trim,2 if z==-1.07 else 1,12)
+			g.block(Vector3(0,0,-2.13),Vector3(w*2.15,w*2,.437),.072,steel)
+			g.block(Vector3(0,0,-1.984),Vector3(w*2.21,w*2.07,.065),.072,stripe)
+			for j in 3:
+				g.box(Vector3(0,w,-2.09-.081*j),Vector3(w,.014,.052),dark,1)
+	g.xform=Transform3D.IDENTITY
+
+func cycle(dt):
+	disabled=maxf(0.,disabled-dt)
+	if locked>0:
+		locked=maxf(0,locked-dt)
+		heat=locked/(2.25*heat_factor)
+	else: heat=maxf(0,heat-dt*.226)
+	delay=maxf(-dt,delay-dt)
+	auto_rest=maxf(0,auto_rest-dt)
+	kick=move_toward(kick,0,dt*6.6)
+	hull.position.z=kick*.18
+	hull.rotation.x=kick*.022
+	for light in flashes:
+		light.light_energy=move_toward(light.light_energy,0,dt*30.)
+	spin=move_toward(spin,0,dt*14.)
+	for rotor in rotors: rotor.rotate_object_local(Vector3.BACK,spin*dt)
+
+func change(step):
+	rate=clampi(rate+step*STEP[idx],LOW[idx],HIGH[idx])
+
+func discharge(auto_fire):
+	delay+=60./rate
+	heat=minf(1,heat+HEAT[idx]*heat_factor)
+	if heat>=.999: locked=2.25*heat_factor
+	kick=[.46,1.,.5,.26][idx]
+	spin=18.
+	side=-side
+	flashes[0 if side<0 else 1].light_energy=2.25 if not auto_fire else .64
+	shots+=1
+	if auto_fire:
+		sequence+=1
+		if sequence>=[7,1,4,15][idx]:
+			auto_rest=[.83,1.98,.91,.8][idx]
+			sequence=0
+	return hull.global_transform * Vector3((.67 if idx!=2 else .73)*side,-.65,-3.81 if idx!=2 else -3.14)

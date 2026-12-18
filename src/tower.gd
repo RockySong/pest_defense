@@ -8,6 +8,11 @@ const HIGH=[1200,48,360,3000]
 const STEP=[150,0,0,300]
 const FORCE=[26.,316.,64.,13.]
 const HEAT=[.046,.28,.105,.019]
+# Base heat dissipation per second, its global +15% balance factor,
+# and the easy-difficulty multiplier (70% of the original easy rate).
+const COOLING=.226
+const COOLING_BONUS=1.15
+const EASY_COOLING=.7
 const HUES=["47edff","ffaf42","90f682","ff6355"]
 const STATIONS=[-2.55,2.55,7.65,-7.65]
 var idx=0
@@ -16,6 +21,7 @@ var heat=0.
 var delay=0.
 var locked=0.
 var heat_factor=1.
+var cool_factor=1.
 var disabled=0.
 var kick=0.
 var spin=0.
@@ -138,7 +144,7 @@ func cycle(dt):
 	if locked>0:
 		locked=maxf(0,locked-dt)
 		heat=locked/(2.25*heat_factor)
-	else: heat=maxf(0,heat-dt*.226)
+	else: heat=maxf(0,heat-dt*COOLING*COOLING_BONUS*cool_factor)
 	delay=maxf(-dt,delay-dt)
 	auto_rest=maxf(0,auto_rest-dt)
 	kick=move_toward(kick,0,dt*6.6)

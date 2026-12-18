@@ -138,7 +138,7 @@ func title():
 		slab(x,388,117,44,c if on else (Color("314755") if r.has_point(pointer) else GLASS),7.)
 		txt(str(i+1),x+20,416,16,INK if on else DIM,digits,1)
 		txt(game.LEVELS[i],x+66,417,19,INK if on else PALE,heavy,1)
-	txt(["热量、过热时长和技能冷却减半","标准热量与冷却    /    核心耐久 1800","核心耐久减半    /    900"][game.difficulty],96,462,17,PALE,normal,0,true)
+	txt(["单发热量、过热时长减半    /    散热降至 70%","标准散热与技能冷却    /    核心耐久 1800","核心耐久减半    /    900"][game.difficulty],96,462,17,PALE,normal,0,true)
 	button(96,481,365,70,"开始防御","begin","ENTER   ›",true)
 	button(96,565,365,60,"作战手册","book","F1")
 	button(96,638,365,60,"更换地形","map","R")
@@ -186,16 +186,20 @@ func handbook():
 		txt(["范围空爆   /   300 – 1200 RPM","重型爆破   /   48 RPM","自动追踪   /   360 RPM","持续速射   /   900 – 3000 RPM"][i],x+18,506,17,DIM)
 	txt("准星指向目标后施放技能",121,590,26,GOLD,heavy)
 	txt("新威胁",1008,217,27,GOLD,heavy)
-	txt("飞蛾的迷雾会让被命中的塔停火 5 秒。",1008,260,21)
-	txt("自爆蚁冲击核心，蝗虫飞行喷毒、落地跳跃。",1008,300,21)
+	txt("巨蚊突刺后蛇形撤离，巨蛾迷雾禁塔 5 秒。",1008,260,21)
+	txt("自爆蚁蛇形滚动冲撞核心，蝗虫飞行喷毒、落地跳跃。",1008,300,21)
 	txt("虫后会召唤增援，制导毒刺会追踪当前塔。",1008,340,21)
-	txt("可击落菱形标出的毒刺和刺毛虫的飞刺。",1008,380,21)
+	txt("菱形飞刺与毒刺可击落；被魅惑者会吸引害虫集火。",1008,380,21)
+	var descriptions=[
+		"半径 %.2f 内的害虫倒戈 %d 秒。虫后免疫，仍可攻击「乱」目标。"%[game.CHARM_RADIUS,game.CHARM_DURATION],
+		"爆心伤害 %d 点，距离爆心越远，伤害越低。"%game.SKY_DAMAGE,
+		"投下 19 枚炸弹，每枚最多造成 %d 点伤害，伤害可叠加。"%game.CLUSTER_DAMAGE]
 	for i in 3:
 		var y=636+i*46
 		hotkey(121,y-21,["Q","E","F"][i])
 		txt(game.SKILLS[i],170,y,21,PALE,heavy)
-		txt(["使害虫倒戈 10 秒，虫后免疫。标有「乱」的目标仍可手动攻击。","呼叫大型空中导弹，集中摧毁区域内的虫群。","呼叫 19 枚集束炸弹，覆盖大范围地面。"][i],341,y,20,DIM)
-		txt("冷却  %d 秒"%int(game.cooldown_for(i)),963,y,19,MINT)
+		txt(descriptions[i],341,y,20,DIM)
+		txt("冷却  %s 秒"%String.num(game.cooldown_for(i),1),963,y,19,MINT)
 	button(1210,733,270,64,"返回","back","ESC",true)
 	txt("Esc  暂停        M  声音        F3  帧率        F11  全屏",121,809,18,DIM)
 
@@ -315,12 +319,14 @@ func tags():
 				line(Vector2(x,dy+18),Vector2(x+6,dy+12),col,3.)
 			if ally:
 				draw_circle(Vector2(x,dy-24),17,Color(INK,.93))
-				draw_arc(Vector2(x,dy-24),16.,-PI*.5,-PI*.5+TAU*minf(1.,e.charmed*.1),36,VIOLET,2.4,true)
+				draw_arc(Vector2(x,dy-24),16.,-PI*.5,-PI*.5+TAU*minf(1.,e.charmed/game.CHARM_DURATION),36,VIOLET,2.4,true)
 				txt("乱",x,dy-17,20,VIOLET,heavy,1)
 			elif e.kind==Pest.CATERPILLAR and e.charge>.01:
 				txt("蓄刺",x,dy-9,17,RED,heavy,1,true)
 			elif e.kind==Pest.MOTH and e.mist_target>=0:
 				txt("迷雾  →  %02d"%int(e.mist_target+1),x,dy-10,17,VIOLET,heavy,1,true)
+			elif e.kind==Pest.MOSQUITO and e.mosquito_move==Pest.MosquitoMove.DASH:
+				txt("突刺",x,dy-10,17,RED,heavy,1,true)
 			elif e.kind==Pest.ANT and dist<18.:
 				txt("自爆蚁",x,dy-10,16,RED,heavy,1,true)
 			elif e==target:

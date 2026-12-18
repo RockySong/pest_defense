@@ -24,7 +24,13 @@ const DRAWS=[
 	[1,1,6,2,4,0,3,6,8,9,9,10],
 	[0,0,7,7,3,3,1,4,2,8,10,9,10],
 	[1,2,6,3,7,4,4,0,8,10,9,9]]
-const COOLDOWNS=[22.,32.,26.]
+const COOLDOWNS=[8.8,17.92,14.56]
+const EASY_COOLDOWN=.9375
+const CHARM_RADIUS=5.75
+const CHARM_DURATION=6.
+const SKY_DAMAGE=450.
+const CLUSTER_DAMAGE=75.
+const SPINE_VOLLEY=3
 const SKILLS=["信息素魅惑","天坠导弹","集束轰炸"]
 var valley
 var camera
@@ -262,6 +268,7 @@ func begin():
 		t.locked=0.
 		t.disabled=0.
 		t.heat_factor=.5 if difficulty==0 else 1.
+		t.cool_factor=Tower.EASY_COOLING if difficulty==0 else 1.
 		t.auto_rest=0.
 		t.kick=0.
 		t.spin=0.
@@ -273,7 +280,7 @@ func begin():
 	music.volume_db=-16
 
 func cooldown_for(i):
-	return COOLDOWNS[i]*(.5 if difficulty==0 else 1.)
+	return COOLDOWNS[i]*(EASY_COOLDOWN if difficulty==0 else 1.)
 
 func start_wave():
 	wave+=1
@@ -567,7 +574,7 @@ func spawn(k,lane,near_queen=null):
 	e.position.y=e.altitude if e.flying else valley.height(p.x,p.z)+e.footing()
 	var goal=Vector3(randf_range(-5.7,5.7),0,-randf_range(8.4,10.6))
 	if k==Pest.ANT:goal=Vector3(randf_range(-1.,1.),0,-4.8)
-	if k==Pest.MOTH:goal=Vector3(Tower.STATIONS.pick_random(),0,-10.5)
+	if k==Pest.MOTH:goal=Vector3(Tower.STATIONS.pick_random(),0,-Pest.MOTH_STANDOFF)
 	if k==Pest.LOCUST:e.air_time=randf_range(2.9,4.26)
 	if k==Pest.SPITTER: goal=p.lerp(goal,.71)
 	if k==Pest.CATERPILLAR:
@@ -593,6 +600,17 @@ func closest(pos):
 			result=e
 	return result
 
+func closest_charmed(pos):
+	var best_d=INF
+	var result=null
+	for e in bugs:
+		if e.dead or e.charmed<=0:continue
+		var d=pos.distance_squared_to(e.position)
+		if d<best_d:
+			best_d=d
+			result=e
+	return result
+
 func invasion(e,dt):
 	e.last_position=e.position
 	e.animate(dt)
@@ -601,37 +619,46 @@ func invasion(e,dt):
 		e.charmed=maxf(0.,e.charmed-dt)
 		e.charge=0.
 		var foe=closest(e.position)
-		if foe and foe!=e:
-			var dir=foe.position-e.position
-			e.rotation.y=lerp_angle(e.rotation.y,atan2(dir.x,dir.z),minf(1,dt*9.))
-			if dir.length()>6.:
-				e.position+=dir.normalized()*dt*e.move_speed*1.3
-			if e.cooldown<=0:
-				send_flight(Arc.HEX,e.position,foe.position,clampf(dir.length()/31.,.22,1.26),59.+Pest.DAMAGE[e.kind],0.,-1,foe)
-				e.cooldown=.69
-		if e.kind==Pest.MOSQUITO:e.flight_center=e.position
+		if foe and foe!=e:Swarm.hex_fight(self,e,foe,dt,false)
+		if e.kind==Pest.MOSQUITO:e.resume_weave()
 		if not e.flying:e.position.y=valley.height(e.position.x,e.position.z)+e.footing()
+		return
+	# While any charmed pest is on the field, every other pest temporarily drops its
+	# own attack on the core and hunts the nearest charmed pest with the same HEX bolt.
+	var tempted=closest_charmed(e.position)
+	if tempted:
+		Swarm.hex_fight(self,e,tempted,dt,true)
 		return
 	if e.kind==Pest.LOCUST:
 		Swarm.locust(self,e,dt)
 		return
+	if e.kind==Pest.MOSQUITO:
+		var prior=e.mosquito_move
+		if e.fly_mosquito(dt):
+			base_hit(Pest.DAMAGE[Pest.MOSQUITO])
+			fx.impact(Pest.CORE_EDGE,Color("ff376c"),1.7)
+		if e.mosquito_move==Pest.MosquitoMove.DASH and prior!=e.mosquito_move:
+			sound("swish",-12.,1.5)
+		if prior==Pest.MosquitoMove.DASH or prior==Pest.MosquitoMove.ESCAPE:
+			fx.beam(e.last_position,e.position,Color("ff326d"),.038,.13,.52)
+		return
+	if e.kind==Pest.ANT:
+		var ant_d=Swarm.ant_roll(self,e,dt)
+		e.position.y=valley.height(e.position.x,e.position.z)+e.footing()
+		Swarm.ant(self,e,ant_d)
+		return
 	var v=e.target-e.position
 	v.y=0
 	var d=v.length()
-	if e.kind==Pest.MOSQUITO:
-		d=e.weave(dt)
-	elif d>.34:
+	if d>.34:
 		var dir=v/d
 		e.position+=dir*minf(d,e.move_speed*dt)
 		e.position+=dir.cross(Vector3.UP)*cos(e.clock*2.45+e.phase)*dt*minf(d,e.move_speed*.25)
 		e.rotation.y=lerp_angle(e.rotation.y,atan2(dir.x,dir.z),minf(1,dt*6.))
-	if e.flying and e.kind!=Pest.MOSQUITO:
+	if e.flying:
 		e.position.y=lerpf(e.target.y,e.altitude,minf(d/24.,1.))+.62*sin(e.clock*2.26+e.phase)
 	elif not e.flying:
 		e.position.y=valley.height(e.position.x,e.position.z)+e.footing()
-	if e.kind==Pest.ANT:
-		Swarm.ant(self,e,d)
-		return
 	if e.kind==Pest.MOTH:
 		Swarm.moth(self,e,d)
 		return
@@ -657,15 +684,21 @@ func invasion(e,dt):
 	e.thorax.rotation.x=lerpf(e.thorax.rotation.x,0.,minf(dt*6.,1.))
 
 
+# One volley fans out SPINE_VOLLEY thorns toward different stations on the defense line.
+# Each thorn can be shot down on its own; every one that lands deducts core durability.
 func fire_spine(e):
 	var p=e.position+Vector3.UP*1.34*Pest.BODY_SCALE
-	var end=towers[selected].origin-Vector3(0,1.65,1.1)
-	var f=send_flight(Arc.SPINE,p,end,clampf(p.distance_to(end)/13.6,1.52,2.72),Pest.DAMAGE[Pest.CATERPILLAR],0.,-2)
-	f.make_spine(fx)
-	spines.append(f)
-	fx.impact(p,f.color,1.32)
+	var first=null
+	for j in SPINE_VOLLEY:
+		var aim=towers[(selected+j)%towers.size()]
+		var end=aim.origin-Vector3(0,1.65,1.1)
+		var f=send_flight(Arc.SPINE,p,end,clampf(p.distance_to(end)/13.6,1.52,2.72),Pest.DAMAGE[Pest.CATERPILLAR],0.,-2)
+		f.make_spine(fx)
+		spines.append(f)
+		if first==null:first=f
+	fx.impact(p,first.color,1.32)
 	sound("swish",-12.,1.32)
-	return f
+	return first
 
 func aim():
 	var pos=camera.position
@@ -789,6 +822,13 @@ func intercept(spike):
 func can_hit(e,manual):
 	return is_instance_valid(e) and not e.dead and (manual or (not e is Arc and e.charmed<=0.))
 
+# A HEX bolt fired by a charmed pest only tracks normal pests, and a bolt fired
+# back at it only tracks charmed pests.
+func hex_target_valid(f):
+	var e=f.follow
+	if not is_instance_valid(e) or e.dead or e is Arc:return false
+	return e.charmed>0. if f.hostile else e.charmed<=0.
+
 # Test the relative motion over the whole frame so crossing objects can't skip each other.
 func crosses(f,old_point,new_point,radius):
 	var a=f.previous-old_point
@@ -828,8 +868,10 @@ func move_flights(dt):
 	for f in flights:
 		if f.kind in [Arc.SPINE,Arc.GUIDED] or f.dead:continue
 		if f.kind==Arc.SEEKER or f.kind==Arc.HEX:
-			if not can_hit(f.follow,f.manual):
-				f.follow=closest(f.b) if f.kind==Arc.SEEKER else null
+			if f.kind==Arc.HEX:
+				if not hex_target_valid(f):f.follow=null
+			elif not can_hit(f.follow,f.manual):
+				f.follow=closest(f.b)
 			if is_instance_valid(f.follow):f.b=f.b.move_toward(f.follow.position,dt*22.)
 		f.advance(dt)
 		if f.t<0:continue
@@ -857,8 +899,8 @@ func move_flights(dt):
 								hurt(e,f.power*.42,f.owner,f.manual)
 						if f.manual:clear_spines(f.position,f.r)
 				Arc.HEX:
-					if can_hit(f.follow,false) and f.follow.position.distance_to(f.position)<f.follow.radius+1.:
-						hurt(f.follow,f.power,-1,false)
+					if hex_target_valid(f) and f.follow.position.distance_to(f.position)<f.follow.radius+1.:
+						hurt(f.follow,f.power,-1,false,f.hostile)
 					fx.impact(f.position,FX.MAGIC,1.24)
 				_:
 					blast(f.position,f.r,f.power,f.owner,f.manual)
@@ -899,8 +941,8 @@ func blast(p,r,power,owner,manual):
 		shake=maxf(shake,minf(r*.0014,.022))
 		sound("boom",-6. if r>10 else -13.,randf_range(.78,1.14))
 
-func hurt(e,power,owner,manual=true):
-	if e.dead or (e.charmed>0 and not manual):return
+func hurt(e,power,owner,manual=true,allow_charmed=false):
+	if e.dead or (e.charmed>0 and not manual and not allow_charmed):return
 	e.hp-=power
 	e.recent=1.67
 	e.pulse=.066
@@ -949,21 +991,21 @@ func cast(i):
 			var n=0
 			for e in bugs:
 				if e.dead or e.kind==Pest.QUEEN:continue
-				if e.position.distance_to(p)<11.5:
-					e.charmed=10.
+				if e.position.distance_to(p)<CHARM_RADIUS:
+					e.charmed=CHARM_DURATION
 					e.cooldown=.1
-					e.recent=10.
+					e.recent=CHARM_DURATION
 					n+=1
 			if n==0:
 				notice("范围内没有可魅惑的害虫",1.25)
 				return
-			fx.burst(p,FX.MAGIC,5.4)
-			fx.circle(ground,FX.MAGIC,11.5,1.52)
-			notice("魅惑成功  × %d    /    持续 10 秒"%n)
+			fx.burst(p,FX.MAGIC,2.7)
+			fx.circle(ground,FX.MAGIC,CHARM_RADIUS,1.52)
+			notice("魅惑成功  × %d    /    持续 %d 秒"%[n,CHARM_DURATION])
 			sound("charm",-7.)
 		1:
 			fx.circle(ground,FX.FIRE,14.,1.75)
-			send_flight(Arc.SKY,p+Vector3(12,56,-11),p,1.64,1450.,14.,-1,null,true)
+			send_flight(Arc.SKY,p+Vector3(12,56,-11),p,1.64,SKY_DAMAGE,14.,-1,null,true)
 			notice("天坠导弹  /  已锁定区域")
 			sound("air",-4.)
 		2:
@@ -972,7 +1014,7 @@ func cast(i):
 				var offset=Vector3.RIGHT.rotated(Vector3.UP,j*2.39996)*sqrt(float(j))*3.0
 				var q=ground+offset
 				q.y=valley.height(q.x,q.z)+2.52
-				send_flight(Arc.CLUSTER,q+Vector3(-18,25,-7),q,1.18,292.,6.88,-1,null,true)
+				send_flight(Arc.CLUSTER,q+Vector3(-18,25,-7),q,1.18,CLUSTER_DAMAGE,6.88,-1,null,true)
 				flights.back().t=-j*.075
 			sound("air",-6.,1.23)
 			notice("集束轰炸  /  已锁定区域")

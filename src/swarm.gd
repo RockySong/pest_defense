@@ -37,15 +37,18 @@ static func queen_tick(g,dt):
 		q.stinger_timer=randf_range(5.7,7.4)
 
 static func moth(g,e,d):
-	if d>1.9:return
+	if d>Pest.MOTH_WINDUP_DISTANCE:return
 	if e.mist_target==-2:
 		if e.cooldown>0:return
 		e.mist_target=-1
+	if e.mist_target>=0 and not in_mist_range(e,g.towers[e.mist_target]):
+		e.mist_target=-1
+		e.charge=0.
 	if e.mist_target==-1:
 		var nearest=INF
 		for t in g.towers:
 			var distance=t.origin.distance_squared_to(e.position)
-			if t.disabled<=0. and distance<nearest:
+			if in_mist_range(e,t) and distance<nearest:
 				nearest=distance
 				e.mist_target=t.idx
 		if e.mist_target==-1:return
@@ -62,6 +65,10 @@ static func moth(g,e,d):
 		e.cooldown=7.5
 		e.mist_target=-2
 
+static func in_mist_range(e,tower):
+	var delta=tower.origin-e.position
+	return tower.disabled<=0. and Vector2(delta.x,delta.z).length()<=Pest.MOTH_REACH
+
 static func ant(g,e,d):
 	if d>.72:return
 	e.dead=true
@@ -70,6 +77,55 @@ static func ant(g,e,d):
 	g.fx.scatter_shell(e.position,e.radius)
 	g.sound("boom",-7.,1.28)
 	g.base_hit(Pest.DAMAGE[Pest.ANT])
+
+# The ranged bolt shared by charmed pests and by the pests that turn on them.
+# hostile=false: a charmed pest shooting a normal pest.
+# hostile=true:  a normal pest dropping its own attack to shoot a charmed pest.
+static func hex_fight(g,e,foe,dt,hostile):
+	var dir=foe.position-e.position
+	var distance=dir.length()
+	var flat=Vector2(dir.x,dir.z).length()
+	e.rotation.y=lerp_angle(e.rotation.y,atan2(dir.x,dir.z),minf(1,dt*9.))
+	if hostile:
+		if e.kind==Pest.MOSQUITO:e.resume_weave()
+		if distance>Pest.HEX_RANGE:
+			var push=Vector3(dir.x,0,dir.z)
+			if flat>.001:e.position+=push/flat*dt*e.move_speed*1.3
+		if e.flying:e.position.y=lerpf(e.position.y,e.altitude,minf(1.,dt*2.5))
+		else:e.position.y=g.valley.height(e.position.x,e.position.z)+e.footing()
+	else:
+		if distance>Pest.HEX_RANGE:
+			e.position+=dir.normalized()*dt*e.move_speed*1.3
+		if not e.flying:e.position.y=g.valley.height(e.position.x,e.position.z)+e.footing()
+	if distance<=Pest.HEX_RANGE and e.cooldown<=0:
+		var f=g.send_flight(Arc.HEX,e.position,foe.position,clampf(distance/31.,.22,1.26),(59.+Pest.DAMAGE[e.kind])*Pest.DUEL_DAMAGE_FACTOR,0.,-1,foe)
+		f.hostile=hostile
+		e.cooldown=.69
+
+const ANT_WAVE_LENGTH=11.
+const ANT_WAVE_ANGLE=.72
+const ANT_WAVE_FADE=6.
+
+# The self-destruct ant barrels toward the core along a rolling S-curve.
+# The weave fades out near the core so it still detonates reliably.
+static func ant_roll(g,e,dt):
+	var path=e.target-e.position
+	path.y=0.
+	var distance=path.length()
+	if distance>.001:
+		var dir=path/distance
+		var fade=clampf(distance/ANT_WAVE_FADE,0.,1.)
+		var wave=e.clock*TAU*e.move_speed/ANT_WAVE_LENGTH+e.phase
+		var angle=ANT_WAVE_ANGLE*fade*sin(wave)
+		var heading=dir.rotated(Vector3.UP,angle)
+		var step=minf(distance,e.move_speed*dt)
+		e.position+=heading*step
+		e.roll+=step/Pest.ANT_ROLL_RADIUS
+		e.rotation.y=lerp_angle(e.rotation.y,atan2(heading.x,heading.z),minf(1.,dt*14.))
+		e.sway=lerpf(e.sway,-sin(angle)*.38,minf(1.,dt*12.))
+	var rest=e.target-e.position
+	rest.y=0.
+	return rest.length()
 
 static func locust(g,e,dt):
 	var path=e.target-e.position
@@ -85,7 +141,7 @@ static func locust(g,e,dt):
 		var height=e.altitude+.76*sin(e.clock*2.8+e.phase)
 		var blend=clampf(e.air_time/.83,0.,1.)
 		e.position.y=lerpf(e.position.y,lerpf(ground,height,blend),minf(1.,dt*7.))
-		if distance<26. and e.cooldown<=0. and e.air_time>.63 and e.position.y>ground+1.:
+		if distance<Pest.LOCUST_RANGE and e.cooldown<=0. and e.air_time>.63 and e.position.y>ground+1.:
 			var end=g.towers[g.selected].origin-Vector3(0,1.36,1.48)
 			var f=g.send_flight(Arc.VENOM,e.position,end,clampf(e.position.distance_to(end)/15.,1.58,3.4),Pest.DAMAGE[e.kind],0.,-2)
 			f.make_venom(g.fx)

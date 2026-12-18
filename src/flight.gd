@@ -9,6 +9,7 @@ static var spike_mesh
 static var venom_mesh
 static var guided_mesh
 var tower_id=-1
+var hostile=false
 var kind
 var a
 var b

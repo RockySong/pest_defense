@@ -2,10 +2,28 @@ extends Node3D
 const F = preload("res://src/forge.gd")
 const Colony=preload("res://src/colony.gd")
 const BODY_SCALE=.67
+const MOTH_FACTOR=1.5
+const MOTH_STANDOFF=10.5*MOTH_FACTOR
+const MOTH_WINDUP_DISTANCE=1.9*MOTH_FACTOR
+const MOTH_REACH=MOTH_STANDOFF+MOTH_WINDUP_DISTANCE
+const ANT_SPEED_FACTOR=1.67
+const ANT_ROLL_RADIUS=.52
+# Airborne locusts launch venom when closer than this to their ground objective (was 26, -20%).
+const LOCUST_RANGE=26.*.8
+# Pests fighting charmed pests with HEX bolts: half the old damage, range = 0.8x the moth's reach.
+const DUEL_DAMAGE_FACTOR=.25
+const HEX_RANGE=MOTH_REACH*0.8
+# Top of the central amber panel on the core's rim (Valley.platform).
+const CORE_EDGE=Vector3(0,1.42,-5.54)
+const PROBOSCIS_TIP=Vector3(0,-.74,3.4)
+const DASH_TIME=.49
+const BITE_TIME=.105
+const ESCAPE_TIME=1.58
+enum MosquitoMove { WEAVE, DASH, BITE, ESCAPE }
 enum { HORNET, BEETLE, RAT, SPITTER, MITE, QUEEN, CATERPILLAR, MOSQUITO, MOTH, ANT, LOCUST }
 const NAMES = ["裂颚黄蜂","重甲锹虫","棘背巨鼠","蚀液毒蝇","疾行蛛","渊甲虫后","巨型刺毛虫","赤腹母蚊","幻尘巨蛾","熔腹自爆蚁","变异蝗虫"]
 const HEALTH = [128.,485.,194.,205.,93.,5700.,320.,149.,540.,81.,145.]
-const SPEED = [4.7,1.68,3.65,2.63,6.4,1.12,2.36,3.64,2.16,4.1,4.13]
+const SPEED = [4.7,1.68,3.65,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,4.1*ANT_SPEED_FACTOR,4.13]
 const DAMAGE = [24.,58.,29.,38.,19.,84.,34.,31.,0.,62.,19.]
 const SIZE = [.69,1.34,.87,.88,.73,2.35,1.11,1.03,1.78,.97,1.13]
 const RADII = [.79,1.75,.99,1.09,.79,3.18,1.23,1.13,3.12,.95,1.18]
@@ -44,7 +62,13 @@ var summon_timer=3.
 var stinger_timer=2.4
 var mist_target=-1
 var flight_center=Vector3.ZERO
+var mosquito_move=MosquitoMove.WEAVE
+var move_time=0.
+var leg_start=Vector3.ZERO
+var leg_end=Vector3.ZERO
+var escape_side=Vector3.RIGHT
 var charge=0.
+var roll=0.
 var last_position=Vector3.ZERO
 var shell=Color("222235")
 var joint=Color("120f22")
@@ -331,7 +355,8 @@ func animate(dt,showcase=false):
 			wings[i].rotation.z=side*(.27+.56*sin(clock*34.)) if airborne else -.31*side
 			if not airborne:claws[i].rotation.x=.42*sin(TAU*jump_phase)
 	if kind==ANT:
-		thorax.rotation.z+=.086*sin(t)
+		thorax.rotation.x=roll
+		thorax.rotation.z=.044*cos(t)+sway
 		thorax.scale.z=1.+.061*sin(clock*18.)
 	if kind==MOSQUITO:
 		thorax.rotation.z+=sway
@@ -405,7 +430,7 @@ func build_mosquito(g):
 		for s in [-1,1]:
 			g.egg(p+Vector3(s*.84*size,-.04,.08),Vector3(.062,.085,.082),red if j%2 else pearl,2)
 	g.tube(Vector3(0,-.08,1.21),Vector3(0,-.61,2.97),.085,.025,joint,4)
-	g.tube(Vector3(0,-.6,2.95),Vector3(0,-.74,3.4),.046,.001,red,2)
+	g.tube(Vector3(0,-.6,2.95),PROBOSCIS_TIP,.046,.001,red,2)
 	for s in [-1,1]:
 		var p=Vector3(s*.31,.117,1.19)
 		g.egg(p,Vector3(.258,.282,.236),ruby,4,Basis.IDENTITY,12)
@@ -419,6 +444,63 @@ func build_mosquito(g):
 func footing():
 	return LIFT[kind]*SIZE[kind]*BODY_SCALE
 
+func resume_weave():
+	mosquito_move=MosquitoMove.WEAVE
+	move_time=0.
+	flight_center=position
+	altitude=position.y
+	sway=0.
+
+func start_escape():
+	mosquito_move=MosquitoMove.ESCAPE
+	move_time=0.
+	leg_start=position
+	leg_end=Vector3(randf_range(-12.,12.),randf_range(6.6,10.4),randf_range(-40.,-33.))
+	escape_side=(leg_end-leg_start).cross(Vector3.UP).normalized()
+	if sin(phase)<0.:escape_side=-escape_side
+
+# Returns true only on the frame when the proboscis reaches the core.
+func fly_mosquito(dt):
+	move_time+=dt
+	match mosquito_move:
+		MosquitoMove.WEAVE:
+			weave(dt)
+			if move_time>=1.42 and position.distance_to(CORE_EDGE)<16.5+sin(phase)*2.:
+				mosquito_move=MosquitoMove.DASH
+				move_time=0.
+				leg_start=position
+				var direction=position.direction_to(CORE_EDGE)
+				leg_end=CORE_EDGE-direction*PROBOSCIS_TIP.length()*scale.x
+				rotation.y=atan2(direction.x,direction.z)
+				thorax.rotation.x=-asin(clampf(direction.y,-1.,1.))-atan2(-PROBOSCIS_TIP.y,PROBOSCIS_TIP.z)
+				sway=0.
+		MosquitoMove.DASH, MosquitoMove.BITE:
+			thorax.rotation.z=0.
+			thorax.position.y=0.
+			if mosquito_move==MosquitoMove.DASH:
+				var u=minf(1.,move_time/DASH_TIME)
+				position=leg_start.lerp(leg_end,u*(.66+.34*u))
+				if u>=1.:
+					mosquito_move=MosquitoMove.BITE
+					move_time=0.
+					return true
+			elif move_time>=BITE_TIME:
+				start_escape()
+		MosquitoMove.ESCAPE:
+			var u=minf(1.,move_time/ESCAPE_TIME)
+			var ripple=sin(TAU*2.25*u)
+			var offset=escape_side*(2.62*ripple)+Vector3.UP*(2.1+.73*cos(TAU*2.*u))
+			var previous=position
+			position=leg_start.lerp(leg_end,u)+offset*sin(PI*u)
+			var tangent=position-previous
+			rotation.y=lerp_angle(rotation.y,atan2(tangent.x,tangent.z),minf(1.,dt*18.))
+			thorax.rotation.x=-atan2(tangent.y,Vector2(tangent.x,tangent.z).length())
+			sway=-.53*ripple*escape_side.x
+			if u>=1.:
+				phase=randf()*TAU
+				resume_weave()
+	return false
+
 func weave(dt):
 	var delta=target-flight_center
 	delta.y=0.
@@ -427,15 +509,14 @@ func weave(dt):
 	var dir=delta.normalized() if distance>.01 else Vector3.BACK
 	flight_center+=dir*minf(distance,dt*move_speed*(1.+.45*sin(2.3*t)))
 	var cruise=clampf(distance/18.,0.,1.)
-	var spread=(.5+.5*cruise)*minf(clock*1.6,1.)
+	var spread=(.5+.5*cruise)*minf(move_time*1.6,1.)
 	var turn=sin(1.81*t+.79*sin(.93*t))+.38*sin(3.65*t)
 	var dive=sin(2.24*t+.63*cos(t))+.31*sin(4.54*t)
 	var goal=flight_center+Vector3(turn*3.17,0,1.53*cos(2.55*t))*spread
-	goal.y=lerpf(target.y,altitude,cruise)+dive*(1.23+cruise*.69)
+	goal.y=lerpf(flight_center.y,lerpf(target.y,altitude,cruise)+dive*(1.23+cruise*.69),minf(move_time*1.6,1.))
 	var motion=goal-position
 	position=position.lerp(goal,1.-exp(-dt*8.6))
 	sway=lerpf(sway,clampf(-motion.x*.61,-.66,.66),minf(1.,dt*6.))
 	var face=Vector3(-position.x,0,-position.z).normalized()+motion*.66
 	rotation.y=lerp_angle(rotation.y,atan2(face.x,face.z),minf(1.,dt*5.))
 	thorax.rotation.x=clampf(-motion.y*.32,-.4,.4)
-	return distance

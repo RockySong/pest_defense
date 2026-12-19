@@ -1,14 +1,15 @@
 extends RefCounted
 # One gameplay object per visible shot. Time and curves are in game units.
 const Forge=preload("res://src/forge.gd")
-enum { BURST, HEAVY, SEEKER, ACID, SKY, CLUSTER, STREAM, SPINE, HEX, MIST, VENOM, GUIDED }
-const SIZE=[.042,.105,.059,.143,.27,.104,.034,.08,.069,.11,.105,.107]
-const COLOR=["ffbe43","ffad41","89ffe6","9aff37","ffcf57","ff8925","ff3922","ff5574","e16bff","86d9fa","83461e","ec57ff"]
-const FALL=[5.6,6.3,6.4,4.3,5.2,5.8,4.6,4.6,5.1,.7,3.64,1.74]
+enum { BURST, HEAVY, SEEKER, ACID, SKY, CLUSTER, STREAM, SPINE, HEX, MIST, VENOM, GUIDED, WEB }
+const SIZE=[.042,.105,.059,.143,.27,.104,.034,.08,.069,.11,.105,.107,.051]
+const COLOR=["ffbe43","ffad41","89ffe6","9aff37","ffcf57","ff8925","ff3922","ff5574","e16bff","86d9fa","83461e","ec57ff","b3edff"]
+const FALL=[5.6,6.3,6.4,4.3,5.2,5.8,4.6,4.6,5.1,.7,3.64,1.74,3.2]
 const BURST_TIME=.16
 static var spike_mesh
 static var venom_mesh
 static var guided_mesh
+static var web_mesh
 var tower_id=-1
 var hostile=false
 var kind
@@ -23,6 +24,7 @@ var r
 var owner
 var follow
 var redirected=false
+var player_launched=false
 var manual
 var dead=false
 var curve=0.
@@ -72,6 +74,20 @@ func make_spine(parent):
 			g.rod(Vector3.DOWN*.36,d*.62-Vector3.UP*.81,.043,Color("ff779b"),2,5)
 		guided_mesh=g.mesh()
 	model=Forge.place(parent,guided_mesh if kind==GUIDED else spike_mesh,position,false)
+	model.basis=Forge.along(b-a)
+
+func make_web(parent):
+	if web_mesh==null:
+		var g=Forge.new()
+		for j in 8:
+			var a=Vector3.RIGHT.rotated(Vector3.UP,j*TAU/8.)
+			var b=a.rotated(Vector3.UP,TAU/8.)
+			g.rod(Vector3.UP*.34,a*1.23,.023,color,2,4)
+			for r in [.39,.75,1.1]:
+				var h=Vector3.UP*(1.23-r)*.28
+				g.rod(a*r+h,b*r+h,.014,color,2,4)
+		web_mesh=g.mesh()
+	model=Forge.place(parent,web_mesh,position,false)
 	model.basis=Forge.along(b-a)
 
 func make_venom(parent):

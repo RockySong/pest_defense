@@ -7,7 +7,7 @@ const Tower=preload("res://src/tower.gd")
 const Arc=preload("res://src/flight.gd")
 const FX=preload("res://src/effects.gd")
 const Hud=preload("res://src/hud.gd")
-enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST }
+enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST, STAGES }
 const CORE_HP=[1800.,2000.,900.]
 const WAVES=[90,114,144,168,192,216]
 const DENSITY=1.5
@@ -16,6 +16,11 @@ const DENSITY=1.5
 const WAVE_DENSITY=[1.,1.,1.,.9,.84,.75]
 const LEVELS=["简单","普通","困难"]
 var difficulty=1
+const PROGRESS_PATH="user://progress.cfg"
+var progress=ConfigFile.new()
+var save_failed=false
+var opening_wave=1
+var opening_checkpoint={}
 var max_hp=CORE_HP[1]
 var summoned=0
 var detonated=0
@@ -101,6 +106,8 @@ func _ready():
 	get_viewport().size_changed.connect(fit_resolution)
 	probe="--verify" in OS.get_cmdline_user_args()
 	load_settings()
+	if not probe and FileAccess.file_exists(PROGRESS_PATH):
+		progress.load(PROGRESS_PATH)
 	camera=Camera3D.new()
 	camera.fov=58
 	camera.near=.065
@@ -268,18 +275,47 @@ func to_menu():
 	music.volume_db=-12
 	tip_t=0
 
-func begin():
+func completed():
+	return clampi(int(progress.get_value(str(difficulty),"cleared",0)),0,WAVES.size())
+
+func checkpoint():
+	return progress.get_value(str(difficulty),"checkpoint",{})
+
+# Store only a cleared wave. Replaying an earlier wave never locks later stages.
+func save_wave():
+	if probe:return
+	var section=str(difficulty)
+	progress.set_value(section,"cleared",maxi(completed(),wave))
+	progress.set_value(section,"checkpoint",{
+		"wave":wave,"map":map_id,"hp":hp,"score":score,"kills":kills,
+		"manual":manual_kills,"elapsed":elapsed,"summoned":summoned,
+		"detonated":detonated,"intercepted":intercepted
+	})
+	save_failed=progress.save(PROGRESS_PATH)!=OK
+
+func continue_wave():
+	var saved=checkpoint()
+	if saved.is_empty() or saved.wave<1 or saved.wave>=WAVES.size():
+		begin()
+		return
+	if saved.map!=map_id:set_map(saved.map)
+	begin(saved.wave+1,saved)
+
+func begin(first=1,saved={}):
 	clear_battle()
+	opening_wave=first
+	opening_checkpoint=saved
 	selected=0
-	wave=0
-	elapsed=0
-	kills=0
-	manual_kills=0
-	score=0
-	summoned=0
-	detonated=0
+	wave=first-1
+	elapsed=saved.get("elapsed",0.)
+	kills=saved.get("kills",0)
+	manual_kills=saved.get("manual",0)
+	score=saved.get("score",0)
+	summoned=saved.get("summoned",0)
+	detonated=saved.get("detonated",0)
+	intercepted=saved.get("intercepted",0)
 	max_hp=CORE_HP[difficulty]
-	hp=max_hp
+	hp=saved.get("hp",max_hp)
 	burst_count=0
 	burst_timer=0.
 	recoil=0
@@ -304,6 +340,7 @@ func begin():
 		t.delay=0.
 		t.locked=0.
 		t.disabled=0.
+		t.webbed=0.
 		t.heat_factor=.5 if difficulty==0 else 1.
 		t.cool_factor=Tower.EASY_COOLING if difficulty==0 else 1.
 		t.auto_rest=0.
@@ -400,14 +437,20 @@ func handle_input(event):
 			if mode==PLAY: pause()
 			elif mode==PAUSE: resume()
 			elif mode==BOOK: option("back")
+			elif mode==STAGES: mode=TITLE
 			elif mode in [WIN,LOST]: to_menu()
 			return
 		if mode!=PLAY:
+			if mode==STAGES:
+				if k>=KEY_1 and k<=KEY_6:option("stage"+str(k-KEY_1+1))
+				elif k in [KEY_ENTER,KEY_KP_ENTER,KEY_SPACE]:option("continue")
+				return
 			if mode==TITLE and k>=KEY_1 and k<=KEY_3:option("difficulty"+str(k-KEY_1))
+			if mode==TITLE and k==KEY_L:option("stages")
 			if k in [KEY_ENTER,KEY_KP_ENTER,KEY_SPACE]:
 				if mode==BOOK: option("back")
 				elif mode==PAUSE: resume()
-				else: begin()
+				else: option("begin")
 			if k==KEY_R and mode==TITLE: option("map")
 			return
 		if k>=KEY_1 and k<=KEY_4: switch_to(k-KEY_1)
@@ -444,7 +487,17 @@ func option(action):
 			if mode==TITLE:
 				difficulty=int(action.right(1))
 				save_settings()
-		"begin": begin()
+		"begin":
+			if mode in [PAUSE,WIN,LOST]:begin(opening_wave,opening_checkpoint)
+			else:begin()
+		"stages":mode=STAGES
+		"continue":
+			if mode==STAGES:continue_wave()
+		"stage1","stage2","stage3","stage4","stage5","stage6":
+			var first=int(action.right(1))
+			if mode!=STAGES:return
+			if first<=maxi(1,completed()):begin(first)
+			elif first==completed()+1:continue_wave()
 		"map": set_map(randi_range(3334,33332)*3+(map_id+1)%3)
 		"quit": shutdown()
 		"menu": to_menu()
@@ -491,7 +544,7 @@ func switch_to(i):
 	mouse_sway=Vector2.ZERO
 	update_camera(.01)
 	sound("switch",-9.,.9+.07*i)
-	if i==2:notice("导弹自动巡猎   /   无需瞄准或按住左键",1.8)
+	if i==2:notice("自动锁定   /   按住左键发射，松开停火",1.8)
 	else:notice("接管  %02d    /    %s"%[i+1,Tower.MODEL[i]],1.05)
 
 func point_at(p):
@@ -600,12 +653,13 @@ func direct_wave(dt):
 				spawn(k,li)
 				remaining-=1
 			spawn_t+=group_interval()
-	elif bugs.is_empty() and not flights.any(func(f):return f.owner==-2):
-		if wave==WAVES.size():finish(true)
-		else:
+	elif hp>0. and bugs.is_empty() and not flights.any(func(f):return f.owner==-2):
+		if wave<WAVES.size():
 			intermission=6.
 			hp=minf(max_hp,hp+200.)
 			sound("wave",-12.,1.31)
+		save_wave()
+		if wave==WAVES.size():finish(true)
 
 func spawn(k,lane,near_queen=null):
 	var p=valley.nests[lane]
@@ -615,6 +669,8 @@ func spawn(k,lane,near_queen=null):
 	if k==Pest.QUEEN: queen=e
 	e.position.y=e.altitude if e.flying else valley.height(p.x,p.z)+e.footing()
 	var goal=Vector3(randf_range(-5.7,5.7),0,-randf_range(8.4,10.6))
+	if k==Pest.RAT:
+		goal=Vector3(0,0,-7.72).rotated(Vector3.UP,roundf(goal.x*.7)*.215)
 	if k==Pest.ANT:goal=Vector3(randf_range(-1.,1.),0,-4.8)
 	if k==Pest.MOTH:goal=Vector3(Tower.STATIONS.pick_random(),0,-Pest.MOTH_STANDOFF)
 	if k==Pest.LOCUST:e.air_time=randf_range(2.9,4.26)
@@ -657,6 +713,11 @@ func invasion(e,dt):
 	e.last_position=e.position
 	e.animate(dt)
 	e.cooldown-=dt
+	if e.kind==Pest.RAT:
+		e.gnawing=false
+		e.thorax.position.z=0.
+		e.thorax.rotation.x=0.
+	if e.kind==Pest.MITE:e.web_timer=maxf(0.,e.web_timer-dt)
 	if e.charmed>0:
 		e.charmed=maxf(0.,e.charmed-dt)
 		e.charge=0.
@@ -703,6 +764,10 @@ func invasion(e,dt):
 		e.position.y=valley.height(e.position.x,e.position.z)+e.footing()
 	if e.kind==Pest.MOTH:
 		Swarm.moth(self,e,d)
+		return
+	if e.kind==Pest.MITE and e.web_timer<=0.:Swarm.throw_web(self,e)
+	if e.kind==Pest.RAT and d<.65:
+		Swarm.gnaw(self,e,dt)
 		return
 	if e.kind==Pest.CATERPILLAR:
 		if d>14.:e.cooldown=maxf(e.cooldown,1.)
@@ -807,12 +872,12 @@ func missile_target(origin,prioritize,reach=INF):
 
 func operate_missiles(t,dt):
 	var active=selected==t.idx
-	if t.disabled>0. or t.locked>0.:
+	if t.disabled>0. or t.locked>0. or (active and not (firing or fire_tap)):
 		t.tracking=null
 		return
 	if t.delay>0. or (not active and t.auto_rest>0.):return
 	# Only explicit fire may hit a charmed pest or intercept a spine.
-	var target=aim()[0] if active and (firing or fire_tap) else null
+	var target=aim()[0] if active else null
 	var override=target is Arc or (target!=null and target.charmed>0.)
 	if not override:target=missile_target(t.origin,active)
 	t.tracking=target
@@ -886,7 +951,9 @@ func shoot(t,muzzle,p,target,auto_fire,dt,override=false):
 	match i:
 		0:send_flight(Arc.BURST,muzzle,p,clampf(travel,.09,1.5),power,Tower.BURST_RADIUS,i,null,not auto_fire)
 		1:send_flight(Arc.HEAVY,muzzle,p,clampf(travel,.16,1.78),power,5.62,i,null,not auto_fire)
-		2:send_flight(Arc.SEEKER,muzzle,p,clampf(travel,.18,1.78),power if auto_fire else Tower.SEEKER_DAMAGE,Tower.SEEKER_RADIUS,i,target,override)
+		2:
+			var missile=send_flight(Arc.SEEKER,muzzle,p,clampf(travel,.18,1.78),power if auto_fire else Tower.SEEKER_DAMAGE,Tower.SEEKER_RADIUS,i,target,override)
+			missile.player_launched=not auto_fire
 		3:send_flight(Arc.STREAM,muzzle,p,clampf(travel,.05,1.26),power,0.,i,null,not auto_fire)
 
 func send_flight(kind,a,b,duration,power,radius,owner,follow=null,manual=false):
@@ -990,11 +1057,11 @@ func guide_missile(f):
 	f.curve*=.4
 
 func missile_impact(f,target):
-	if target:hurt(target,f.power,f.owner,f.manual)
+	if target:hurt(target,f.power,f.owner,f.player_launched)
 	for e in bugs:
 		if e==target or not can_hit(e,f.manual):continue
 		var d=blast_distance(e,f.position)
-		if d<f.r:hurt(e,f.power*Tower.SEEKER_SPLASH*(1.-d/f.r),f.owner,f.manual)
+		if d<f.r:hurt(e,f.power*Tower.SEEKER_SPLASH*(1.-d/f.r),f.owner,f.player_launched)
 	fx.burst(f.position,f.color,f.r*.81)
 
 func move_flights(dt):
@@ -1051,7 +1118,13 @@ func move_flights(dt):
 		if f.owner==-2 and not f.dead:
 			f.draw_trail(fx)
 			if f.t>=f.duration:
-				if f.kind==Arc.MIST:
+				if f.kind==Arc.WEB:
+					var tower=towers[f.tower_id]
+					tower.webbed=Tower.WEB_TIME
+					fx.impact(f.position,f.color,1.45)
+					sound("acid",-14.,1.38)
+					if tower.idx==selected:notice("疾行蛛缠绕   /   射速减半  3 秒",1.35)
+				elif f.kind==Arc.MIST:
 					var tower=towers[f.tower_id]
 					tower.disabled=5.
 					tower.tracking=null

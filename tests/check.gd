@@ -22,7 +22,9 @@ func run():
 	g.begin()
 	var support="--support" in OS.get_cmdline_user_args()
 	var cruise=support or "--cruise" in OS.get_cmdline_user_args()
-	if cruise:g.switch_to(2)
+	if cruise:
+		g.switch_to(2)
+		g.firing=true
 	print("map=",g.map_id,"  seed=",custom_seed,"  cruise=",cruise,"  support=",support)
 	var step=.05
 	var last_wave=0

@@ -31,6 +31,8 @@ var locked=0.
 var heat_factor=1.
 var cool_factor=1.
 var disabled=0.
+var webbed=0.
+const WEB_TIME=3.
 var kick=0.
 var spin=0.
 var spread=0.
@@ -154,8 +156,12 @@ func cycle(dt):
 		locked=maxf(0,locked-dt)
 		heat=locked/(2.25*heat_factor)
 	else: heat=maxf(0,heat-dt*COOLING*COOLING_BONUS*cool_factor)
-	delay=maxf(-dt,delay-dt)
-	auto_rest=maxf(0,auto_rest-dt)
+	# Slowing the firing clock also covers a round already reloading. Only
+	# the webbed fraction of the last frame runs at half speed.
+	var fire_dt=dt-minf(webbed,dt)*.5
+	webbed=maxf(0.,webbed-dt)
+	delay=maxf(-fire_dt,delay-fire_dt)
+	auto_rest=maxf(0,auto_rest-fire_dt)
 	kick=move_toward(kick,0,dt*6.6)
 	hull.position.z=kick*.18
 	hull.rotation.x=kick*.022

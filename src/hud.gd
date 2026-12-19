@@ -110,6 +110,7 @@ func _draw():
 	draw_set_transform(offset,0.,Vector2.ONE*ratio)
 	match game.mode:
 		game.TITLE: title()
+		game.STAGES: stages()
 		game.PLAY: battle()
 		game.PAUSE: panel()
 		game.BOOK: handbook()
@@ -140,14 +141,51 @@ func title():
 		txt(game.LEVELS[i],x+66,417,19,INK if on else PALE,heavy,1)
 	var perk=["热量与过热时长减半","标准散热与技能冷却","低耐久核心"][game.difficulty]
 	txt("%s    /    核心耐久 %d"%[perk,game.CORE_HP[game.difficulty]],96,462,17,PALE,normal,0,true)
-	button(96,481,365,70,"开始防御","begin","ENTER   ›",true)
-	button(96,565,365,60,"作战手册","book","F1")
-	button(96,638,365,60,"更换地形","map","R")
-	button(96,711,365,60,"退出游戏","quit")
+	button(96,481,365,62,"从头开始" if game.completed()>0 else "开始防御","begin","ENTER   ›",true)
+	button(96,554,365,55,"关卡选择    %d / 6"%game.completed(),"stages","L")
+	button(96,620,365,55,"作战手册","book","F1")
+	button(96,686,365,55,"更换地形","map","R")
+	button(96,752,365,55,"退出游戏","quit")
 	txt("%s    /    地图种子  %05d"%[game.valley.REGIONS[game.map_id%3],game.map_id],97,838,18,DIM)
 	if game.best>0:txt("最高分    %06d"%game.best,97,868,16,GOLD)
 	settings(839)
 	
+func stages():
+	overlay(Color(.014,.04,.065,.92))
+	var cleared=game.completed()
+	var saved=game.checkpoint()
+	var resume=not saved.is_empty() and saved.wave<game.WAVES.size()
+	txt("关卡选择",173,155,54,PALE,heavy)
+	txt("%s难度     /     已完成   %02d  ·  06"%[game.LEVELS[game.difficulty],cleared],1423,150,23,GOLD,heavy,2)
+	box(176,185,1248,2,Color(DIM,.34))
+	txt("点击已完成的关卡或按对应数字键，使用当前地形和满耐久核心重新挑战。",177,235,21,PALE)
+	for i in game.WAVES.size():
+		var x=176+i%3*422
+		var y=270+floori(i/3.)*147
+		var done=i<cleared
+		var next=resume and i==saved.wave and not done
+		var open=done or i==0 or next
+		var rect=Rect2(x,y,404,129)
+		var hover=open and rect.has_point(pointer)
+		if open:buttons.append([rect,"continue" if next else "stage"+str(i+1)])
+		var col=MINT if done else (GOLD if open else DIM)
+		slab(x,y,404,129,Color("275567") if hover else Color("153345" if open else "11212e"))
+		box(x,y,4,129,col)
+		txt("%02d"%(i+1),x+26,y+74,43,col,digits)
+		txt(game.WAVE_NAMES[i],x+113,y+57,28,PALE if open else DIM,heavy)
+		txt("%d 只害虫"%game.WAVES[i],x+114,y+96,19,DIM)
+		var state="已完成" if done else ("起点" if open else "未解锁")
+		if next:state="继续"
+		txt(state,x+378,y+96,18,col,heavy,2)
+	if resume:
+		txt("上次过关    /    %s  %05d      核心 %d / %d      得分 %06d"%[game.valley.REGIONS[saved.map%3],saved.map,saved.hp,game.CORE_HP[game.difficulty],saved.score],177,617,22,PALE)
+		button(176,665,404,68,"继续第 %02d 关"%(saved.wave+1),"continue","ENTER",true)
+	else:
+		txt("全部关卡已完成，可自由重玩。" if cleared==6 else "每关结束自动保存，战斗中途退出不会保存本关。",177,617,22,PALE)
+	button(598,665,404,68,"从头开始","begin","1",not resume)
+	button(1020,665,404,68,"返回主界面","menu","ESC")
+	txt("各难度独立记录进度。重新挑战不会清除已解锁的关卡。",177,793,18,DIM)
+
 func settings(y):
 	for a in [[908,"灵敏度  %.1f"%game.sensitivity,"sense"],[1080,"画质  "+["流畅","均衡","精细"][game.quality],"quality"],[1246,"声音  "+("关" if game.muted else "开"),"sound"]]:
 		var x=a[0]
@@ -184,14 +222,14 @@ func handbook():
 		box(x,423,321,3,Color(Tower.HUES[i]))
 		hotkey(x+17,445,str(i+1),Color(Tower.HUES[i]))
 		txt(Tower.TITLE[i],x+60,466,21,PALE,heavy)
-		txt(["近炸破片   /   300 – 1200 RPM","重型爆破   /   48 RPM","自动巡猎   /   360 RPM","预旋扫射   /   900 – 3000 RPM"][i],x+18,496,17,DIM)
-		txt(["短点射覆盖虫群，破片可拦刺","集中轰击高血量目标","自动追击空地快虫，左键可拦刺","右键预旋，松开左键收紧散布"][i],x+18,520,15,PALE)
+		txt(["近炸破片   /   300 – 1200 RPM","重型爆破   /   48 RPM","自动锁定   /   360 RPM","预旋扫射   /   900 – 3000 RPM"][i],x+18,496,17,DIM)
+		txt(["短点射覆盖虫群，破片可拦刺","集中轰击高血量目标","按住左键发射，自动追踪空地快虫","右键预旋，松开左键收紧散布"][i],x+18,520,15,PALE)
 	txt("准星指向目标后施放技能",121,590,26,GOLD,heavy)
 	txt("新威胁",1008,217,27,GOLD,heavy)
 	txt("巨蚊突刺后蛇形撤离，巨蛾迷雾禁塔 5 秒。",1008,260,21)
 	txt("自爆蚁蛇形滚动冲撞核心，蝗虫飞行喷毒、落地跳跃。",1008,300,21)
 	txt("虫后会召唤增援，制导毒刺会追踪当前塔。",1008,340,21)
-	txt("菱形飞刺与毒刺可击落；被魅惑者会吸引害虫集火。",1008,380,21)
+	txt("蛛网使射速减半 3 秒，巨鼠会持续啃咬核心。",1008,380,21)
 	var descriptions=[
 		"半径 %.2f 内的害虫倒戈 %d 秒。虫后免疫，仍可攻击「乱」目标。"%[game.CHARM_RADIUS,game.CHARM_DURATION],
 		"爆心伤害 %d 点，距离爆心越远，伤害越低。"%game.SKY_DAMAGE,
@@ -220,6 +258,7 @@ func result():
 	txt("用时  %02d:%02d        虫后召唤  %d        成功自爆的蚂蚁  %d 只"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated],800,652,18,DIM,normal,1)
 	button(468,693,321,68,"再战一次","begin","ENTER",true)
 	button(810,693,321,68,"返回主界面","menu","ESC")
+	if win:txt("进度保存失败" if game.save_failed else "第 06 关已完成    /    进度已保存",800,815,19,RED if game.save_failed else MINT,heavy,1)
 
 
 func battle():
@@ -254,19 +293,22 @@ func battle():
 	tags(locks)
 	reticle()
 	if game.intermission>0:
-		center_note("区域肃清    /    下一波  %d s    [ 空格跳过 ]"%ceili(game.intermission),148,22)
+		center_note(("进度保存失败" if game.save_failed else "已自动保存")+"    /    下一波  %d s    [ 空格跳过 ]"%ceili(game.intermission),148,22)
 	elif game.banner_t>0:
 		center_note(game.banner,151,25)
 	elif is_instance_valid(game.queen):
 		slab(610,96,380,56,GLASS)
 		txt(Pest.NAMES[5],800,123,18,RED,heavy,1)
 		bar(625,134,350,5,game.queen.hp/game.queen.max_hp,RED)
-	var disabled=game.towers[game.selected].disabled
+	var tower=game.towers[game.selected]
+	var disabled=tower.disabled
 	if disabled>0.:
 		var fog=Color(.48,.61,1.,minf(.3,disabled*.38))
 		draw_texture_rect(shade,Rect2(-side.x,-side.y,480,900+2*side.y),false,fog)
 		draw_texture_rect(shade,Rect2(1600+side.x,-side.y,-480,900+2*side.y),false,fog)
 		center_note("迷雾禁用    %.1f s    /    按 1 – 4 切换炮塔"%disabled,617,21)
+	elif tower.webbed>0.:
+		center_note("蛛网缠绕   /   射速减半    %.1f s"%tower.webbed,636,19)
 	elif game.tip_t>0:center_note(game.tip,670,18)
 	if game.chain>=2 and game.chain_t>0:
 		txt("× %d"%game.chain,1522,184,42,GOLD,digits,2,true)
@@ -335,6 +377,10 @@ func tags(locks):
 				draw_circle(Vector2(x,dy-24),17,Color(INK,.93))
 				draw_arc(Vector2(x,dy-24),16.,-PI*.5,-PI*.5+TAU*minf(1.,e.charmed/game.CHARM_DURATION),36,VIOLET,2.4,true)
 				txt("乱",x,dy-17,20,VIOLET,heavy,1)
+			elif e.gnawing:
+				txt("巨鼠啃咬核心",x,dy-10,17,RED,heavy,1,true)
+			elif e.kind==Pest.MITE and e.web_timer>4.4:
+				txt("疾行蛛 · 吐网",x,dy-10,16,MINT,heavy,1,true)
 			elif e.kind==Pest.CATERPILLAR and e.charge>.01:
 				txt("蓄刺",x,dy-9,17,RED,heavy,1,true)
 			elif e.kind==Pest.MOTH and e.mist_target>=0:
@@ -417,7 +463,7 @@ func equipment(lock_count):
 	var tint=Color(Tower.HUES[game.selected])
 	slab(627,709,346,48,GLASS)
 	var rpm=t.rate
-	var label=["近炸破片","重型爆破","自动巡猎","右键预旋"][t.idx]
+	var label=["近炸破片","重型爆破","自动锁定","右键预旋"][t.idx]
 	if t.disabled>0.:label="迷雾禁用"
 	elif t.locked>0.:label="过热冷却"
 	elif t.idx==3 and t.spin>0.:
@@ -425,13 +471,14 @@ func equipment(lock_count):
 		if game.firing:label="持续扫射" if t.spin>=1. else "加速中"
 		elif game.zoom:label="预旋就绪" if t.spin>=1. else "预旋中"
 		else:label="减速中"
+	if t.webbed>0.:rpm=roundi(rpm*.5)
 	txt(label,647,740,18,GOLD if t.idx==0 else PALE,heavy)
 	txt("%d"%rpm,817,741,26,tint,digits,2)
 	txt("RPM",825,740,15,DIM,digits)
 	var hint="滚轮调速" if Tower.STEP[t.idx]>0 else "固定射速"
 	if t.idx==2:
 		hint="锁定  %02d"%lock_count
-		if lock_count==0 and t.locked<=0. and t.disabled<=0.:hint="搜索中"
+		if lock_count==0 and t.locked<=0. and t.disabled<=0.:hint="搜索中" if game.firing else "左键发射"
 	txt(hint,957,739,16,DIM,heavy,2)
 	if t.idx==3:bar(641,750,318,3,t.spin,MINT)
 	for i in 4:
@@ -445,12 +492,15 @@ func equipment(lock_count):
 		if a.disabled>0.:
 			txt("禁用",x+56,805,17,RED,heavy)
 			txt("%.1fs"%a.disabled,x+181,805,18,RED,digits,2)
-		elif on:txt("自动开火" if i==2 else "手动",x+56,805,16,col,heavy)
+		elif a.webbed>0.:
+			txt("蛛网 ×½",x+56,805,16,MINT,heavy)
+			if a.locked<=0.:txt("%.1fs"%a.webbed,x+181,805,17,MINT,digits,2)
+		elif on:txt("手动",x+56,805,16,col,heavy)
 		else:txt("AI  自卫",x+56,805,16,DIM,heavy)
 		if a.disabled>0.:box(x,770,199,4,RED)
 		elif a.locked>0:
 			txt("%.1fs"%a.locked,x+181,805,17,RED,digits,2)
-		elif not on and is_instance_valid(a.tracking):
+		elif a.webbed<=0. and not on and is_instance_valid(a.tracking):
 			draw_circle(Vector2(x+177,799),4,MINT)
 		txt(Tower.TITLE[i],x+14,839,20,PALE,heavy)
 		bar(x+15,852,167,5,a.heat,RED if a.locked>0 or a.heat>.8 else col)

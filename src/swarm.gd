@@ -36,6 +36,38 @@ static func queen_tick(g,dt):
 		g.sound("swish",-7.,.73)
 		q.stinger_timer=randf_range(5.7,7.4)
 
+static func throw_web(g,e):
+	var nearest=Pest.WEB_RANGE
+	var target=null
+	for t in g.towers:
+		var distance=e.position.distance_to(t.origin)
+		if distance<nearest and t.disabled<=0. and t.webbed<=0.:
+			nearest=distance
+			target=t
+	if not target:return
+	var p=e.position+Vector3.UP*.34
+	var end=target.origin-Vector3(0,.68,1.75)
+	var web=g.send_flight(Arc.WEB,p,end,clampf(nearest/19.,.48,1.38),0.,0.,-2)
+	web.tower_id=target.idx
+	web.make_web(g.fx)
+	e.web_timer=5.8
+	e.recent=1.3
+	g.sound("swish",-15.,1.48)
+
+static func gnaw(g,e,dt):
+	e.gnawing=true
+	e.rotation.y=lerp_angle(e.rotation.y,atan2(-e.position.x,-e.position.z),minf(1.,dt*12.))
+	if e.cooldown<=0.:
+		e.cooldown=Pest.GNAW_PERIOD
+		g.base_hit(Pest.GNAW_DAMAGE)
+		var bite=e.position.normalized()*5.65
+		bite.y=Pest.CORE_EDGE.y
+		g.fx.impact(bite,FX.FIRE,1.32)
+		g.sound("pop",-15.,.68)
+	var lunge=maxf(0.,cos(TAU*e.cooldown/Pest.GNAW_PERIOD))
+	e.thorax.position.z=.31*lunge
+	e.thorax.rotation.x=-.08-.24*lunge
+
 static func moth(g,e,d):
 	if d>Pest.MOTH_WINDUP_DISTANCE:return
 	if e.mist_target==-2:

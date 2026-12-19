@@ -35,6 +35,9 @@ var cool_factor=1.
 var disabled=0.
 var webbed=0.
 const WEB_TIME=3.
+var slimed=0.
+const SLIME_TIME=4.
+const SLIME_SPREAD=.06
 var kick=0.
 var spin=0.
 var spread=0.
@@ -153,6 +156,7 @@ func build_unit(g,s):
 	g.xform=Transform3D.IDENTITY
 
 func cycle(dt):
+	slimed=maxf(0.,slimed-dt)
 	disabled=maxf(0.,disabled-dt)
 	if locked>0:
 		locked=maxf(0,locked-dt)
@@ -185,7 +189,8 @@ func firing_rate():
 	return lerpf(float(LOW[3]),float(rate),spin)
 
 func dispersion():
-	return .0015+MAX_SPREAD*spread*spread
+	var base=.0015+MAX_SPREAD*spread*spread if idx==3 else 0.
+	return base+(SLIME_SPREAD if slimed>0. and idx!=2 else 0.)
 
 func spread_point(muzzle,point):
 	# Sample an even disk without consuming the wave generator's random sequence.

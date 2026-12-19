@@ -10,6 +10,23 @@ const CHITIN=Color("40306b")
 const TAIL_PATH=[Vector3.ZERO,Vector3(0,.3,-.71),Vector3(0,.86,-1.13),Vector3(0,1.63,-1.22),Vector3(0,2.29,-.85),Vector3(0,2.75,-.18),Vector3(0,2.82,.6),Vector3(0,2.53,1.34)]
 const STING=Vector3(0,1.75,1.95)
 
+static func aphid(g):
+	var pear=Color("91ca42")
+	var leaf=Color("34714e")
+	g.egg(Vector3(0,.19,-.5),Vector3(.95,.89,1.21),pear)
+	g.egg(Vector3(0,.06,.46),Vector3(.67,.59,.65),leaf)
+	g.egg(Vector3(0,.11,1.),Vector3(.57,.49,.44),pear)
+	for s in [-1,1]:
+		g.egg(Vector3(s*.41,.21,1.23),Vector3(.21,.24,.16),DARK)
+		g.egg(Vector3(s*.45,.26,1.34),Vector3.ONE*.082,VENOM,2)
+		g.tube(Vector3(s*.21,.37,1.17),Vector3(s*.68,.96,1.52),.064,.021,leaf,4)
+		var tip=Vector3(s*.68,1.16,-1.12)
+		g.tube(Vector3(s*.42,.59,-.71),tip,.172,.102,leaf,4)
+		g.egg(tip,Vector3.ONE*.15,VENOM,2)
+		for j in 3:
+			g.egg(Vector3(s*.76,.56,-.14-.39*j),Vector3(.118,.15,.13),leaf)
+	g.egg(Vector3(0,-.17,1.37),Vector3(.17,.23,.16),VENOM,2)
+
 static func midge(g):
 	g.egg(Vector3.ZERO,Vector3(.58,.61,.78),DARK)
 	g.egg(Vector3(0,.08,.76),Vector3(.52,.45,.54),Color("26192a"))

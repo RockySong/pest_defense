@@ -2,6 +2,7 @@ extends RefCounted
 const Pest=preload("res://src/pest.gd")
 const Arc=preload("res://src/flight.gd")
 const FX=preload("res://src/effects.gd")
+const Tower=preload("res://src/tower.gd")
 const REINFORCEMENTS=[Pest.HORNET,Pest.BEETLE,Pest.RAT,Pest.SPITTER,Pest.MITE,Pest.CATERPILLAR,Pest.MOSQUITO,Pest.MOTH,Pest.ANT,Pest.LOCUST]
 
 # Summons replace part of the next scheduled group, keeping the wave total fixed.
@@ -111,6 +112,61 @@ static func scorpion(g,e,d,dt):
 		g.fx.impact(tip,FX.LIME,1.24)
 		e.cooldown=2.82
 	g.sound("acid",-13.,.81)
+
+static func slime_tower(g,e,limit=INF):
+	var best=-1
+	var cost=INF
+	for t in g.towers:
+		if t.idx==2:continue
+		var d=e.position.distance_to(t.origin)
+		if d>limit:continue
+		var rank=d+(30. if t.slimed>0. or t.disabled>0. else 0.)
+		if rank<cost:
+			cost=rank
+			best=t.idx
+	return best
+
+static func aphid(g,e):
+	if e.cooldown>0.:return
+	var idx=slime_tower(g,e,18.)
+	if idx<0:return
+	e.slime_target=idx
+	var end=g.towers[idx].origin-Vector3(0,.69,1.46)
+	var origin=e.position+Vector3.UP*.25
+	e.rotation.y=atan2(end.x-origin.x,end.z-origin.z)
+	var f=g.send_flight(Arc.SLIME,origin,end,origin.distance_to(end)/14.,0.,0.,-2)
+	f.tower_id=idx
+	e.cooldown=5.5
+	e.recent=1.3
+	g.fx.impact(origin,f.color,.88)
+	g.sound("acid",-16.,1.29)
+
+# One roll per aphid, independent of frame rate and nearby crowd size.
+static func try_feed(g,aphid,dt):
+	aphid.meal_timer-=dt
+	if aphid.meal_timer>0.:return false
+	aphid.meal_timer=.65
+	var eater=null
+	var nearest=3.6
+	for e in g.bugs:
+		if e.dead or e.kind==Pest.APHID or e.charmed>0. or e.hp>=e.max_hp:continue
+		var distance=e.position.distance_to(aphid.position)-e.radius
+		if distance<nearest:
+			nearest=distance
+			eater=e
+	if not eater or randf()>.45:return false
+	aphid.dead=true
+	g.aphids_eaten+=1
+	var gain=minf(eater.max_hp-eater.hp,randf_range(.55,1.)*2.*Tower.SEEKER_DAMAGE)
+	eater.hp+=gain
+	eater.healed=gain
+	eater.heal_time=.94
+	eater.recent=1.3
+	g.fx.beam(aphid.position,eater.position,FX.LIME,.088,.24,.76)
+	g.fx.impact(aphid.position,FX.LIME,1.)
+	g.fx.circle(eater.position,FX.LIME,maxf(.45,eater.radius),.42)
+	g.sound("pop",-15.,.77)
+	return true
 
 static func throw_web(g,e):
 	var nearest=Pest.WEB_RANGE

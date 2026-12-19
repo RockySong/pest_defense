@@ -7,6 +7,7 @@ const PALE=Color("f6f7ee")
 const DIM=Color("a2bcc4")
 const GOLD=Color("ffc14f")
 const MINT=Color("59f2dc")
+const SLIME=Color("c5fa65")
 const RED=Color("ff6550")
 const VIOLET=Color("dc8aff")
 const GLASS=Color(.023,.061,.089,.86)
@@ -23,8 +24,10 @@ var ratio=1.
 var offset=Vector2.ZERO
 var pointer=Vector2.ZERO
 var bounds=Vector2(1600,900)
+var manual=preload("res://src/manual.gd").new()
 
 func _ready():
+	add_child(manual)
 	mouse_filter=Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	normal=SystemFont.new()
@@ -113,7 +116,7 @@ func _draw():
 		game.STAGES: stages()
 		game.PLAY: battle()
 		game.PAUSE: panel()
-		game.BOOK: handbook()
+		game.BOOK: manual.render(self)
 		game.WIN,game.LOST: result()
 	if game.show_fps:txt("%d FPS"%roundi(Engine.get_frames_per_second()),36,22,16,MINT,digits,0,true)
 
@@ -143,7 +146,8 @@ func title():
 	txt("%s    /    核心耐久 %d"%[perk,game.CORE_HP[game.difficulty]],96,462,17,PALE,normal,0,true)
 	button(96,481,365,62,"从头开始" if game.completed()>0 else "开始防御","begin","ENTER   ›",true)
 	button(96,554,365,55,"关卡选择    %d / 6"%game.completed(),"stages","L")
-	button(96,620,365,55,"作战手册","book","F1")
+	button(96,620,186,55,"作战手册","book","F1")
+	button(292,620,169,55,"3D 图鉴","atlas","F2")
 	button(96,686,365,55,"更换地形","map","R")
 	button(96,752,365,55,"退出游戏","quit")
 	txt("%s    /    地图种子  %05d"%[game.valley.REGIONS[game.map_id%3],game.map_id],97,838,18,DIM)
@@ -173,7 +177,8 @@ func stages():
 		box(x,y,4,129,col)
 		txt("%02d"%(i+1),x+26,y+74,43,col,digits)
 		txt(game.WAVE_NAMES[i],x+113,y+57,28,PALE if open else DIM,heavy)
-		txt("%d 个目标"%game.WAVES[i],x+114,y+96,19,DIM)
+		var total=game.wave_total(i,saved.map if next else game.map_id)
+		txt("%d 个目标"%total,x+114,y+96,19,DIM)
 		var state="已完成" if done else ("起点" if open else "未解锁")
 		if next:state="继续"
 		txt(state,x+378,y+96,18,col,heavy,2)
@@ -201,48 +206,11 @@ func panel():
 	txt("防御暂停",800,228,64,PALE,heavy,1)
 	txt("S Y S T E M    /    P A U S E",800,274,19,GOLD,digits,1)
 	button(590,331,420,68,"继续防御","resume","ESC",true)
-	button(590,414,420,62,"作战手册","book","F1")
+	button(590,414,205,62,"作战手册","book","F1")
+	button(805,414,205,62,"3D 图鉴","atlas","F2")
 	button(590,491,420,62,"重新开始","begin")
 	button(590,568,420,62,"返回主界面","menu")
 	settings(837)
-
-func handbook():
-	overlay(Color(.016,.047,.071,.95))
-	txt("作战手册",118,129,54,PALE,heavy)
-	txt("FIELD MANUAL    /    07",1480,124,19,GOLD,digits,2)
-	box(120,163,1360,2,Color(DIM,.32))
-	txt("防线规则",122,217,27,GOLD,heavy)
-	txt("六波共 924 个目标，小黑蚊每群算一个。每波结束修复 200 点耐久。",121,260,21)
-	txt("鼠标移动瞄准，左键持续射击，按住右键放大。中键或 C 转向最近威胁。",121,300,21)
-	txt("按 1 – 4 或 Tab 瞬切炮塔。其余三塔由 AI 接管，所有炮塔独立散热。",121,340,21)
-	txt("滚轮或 [  ] 调整射速。波间按空格提前开战。%s难度   /   核心耐久 %d"%[game.LEVELS[game.difficulty],game.CORE_HP[game.difficulty]],121,380,21)
-	for i in 4:
-		var x=120+347*i
-		slab(x,423,321,108,Color(.14,.23,.26,.54))
-		box(x,423,321,3,Color(Tower.HUES[i]))
-		hotkey(x+17,445,str(i+1),Color(Tower.HUES[i]))
-		txt(Tower.TITLE[i],x+60,466,21,PALE,heavy)
-		txt(["近炸破片   /   300 – 1200 RPM","重型爆破   /   48 RPM","自动锁定   /   360 RPM","预旋扫射   /   900 – 3000 RPM"][i],x+18,496,17,DIM)
-		txt(["点射清群，每发最多拦一枚飞刺","AI 先打锹虫和巨蛾，再打刺毛虫","按住左键发射，自动追踪空地快虫","右键预旋，松开左键收紧散布"][i],x+18,520,15,PALE)
-	txt("准星指向目标后施放技能",121,590,26,GOLD,heavy)
-	txt("新威胁",1008,217,27,GOLD,heavy)
-	txt("小黑蚊分散自爆，用机炮破片两次清除。",1008,255,20)
-	txt("自爆蚁被击杀后熔液飞溅，远处拦截更安全。",1008,287,20)
-	txt("杀人蜂、虫后的制导毒刺可以击落。",1008,319,20)
-	txt("毒蝎远射毒液，贴近后用尾刺重击核心。",1008,351,20)
-	txt("巨蛾禁塔 5 秒，蛛网使射速减半 3 秒。",1008,383,20)
-	var descriptions=[
-		"半径 %.2f，普通敌人 %d 秒，杀人蜂和毒蝎 %d 秒，虫后免疫。"%[game.CHARM_RADIUS,game.CHARM_DURATION,game.ELITE_CHARM_DURATION],
-		"爆心伤害 %d 点，距离爆心越远，伤害越低。"%game.SKY_DAMAGE,
-		"投下 19 枚炸弹，每枚最多造成 %d 点伤害，伤害可叠加。"%game.CLUSTER_DAMAGE]
-	for i in 3:
-		var y=636+i*46
-		hotkey(121,y-21,["Q","E","F"][i])
-		txt(game.SKILLS[i],170,y,21,PALE,heavy)
-		txt(descriptions[i],341,y,20,DIM)
-		txt("冷却  %s 秒"%String.num(game.cooldown_for(i),2),963,y,19,MINT)
-	button(1210,733,270,64,"返回","back","ESC",true)
-	txt("Esc  暂停        M  声音        F3  帧率        F11  全屏",121,809,18,DIM)
 
 func result():
 	overlay(Color(.017,.047,.072,.84))
@@ -256,7 +224,7 @@ func result():
 		txt([str(game.wave)+" / 6",str(game.kills),str(game.manual_kills),str(game.score)][i],x,507,56,PALE,digits,1)
 	box(239,552,1122,1,Color(DIM,.32))
 	txt("%s        本地最高分    %06d           核心耐久    %d%%"%[game.LEVELS[game.difficulty],game.best,roundi(game.hp/game.max_hp*100.)],800,611,22,GOLD,heavy,1)
-	txt("用时  %02d:%02d        虫后召唤  %d        自爆蚁引爆  %d        小黑蚊引爆  %d 群"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated,game.midges_detonated],800,652,18,DIM,normal,1)
+	txt("用时  %02d:%02d      虫后召唤  %d      自爆蚁引爆  %d      小黑蚊引爆  %d 群      蚜虫被吃  %d"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated,game.midges_detonated,game.aphids_eaten],800,652,18,DIM,normal,1)
 	button(468,693,321,68,"再战一次","begin","ENTER",true)
 	button(810,693,321,68,"返回主界面","menu","ESC")
 	if win:txt("进度保存失败" if game.save_failed else "第 06 关已完成    /    进度已保存",800,815,19,RED if game.save_failed else MINT,heavy,1)
@@ -278,13 +246,13 @@ func battle():
 	txt("/ 06",175,70,21,DIM,digits)
 	var count=game.remaining_units()
 	txt("剩余 %d"%count,306,69,16,PALE,normal,2)
-	bar(59,91,241,5,1.-float(count)/game.WAVES[game.wave-1],GOLD)
+	bar(59,91,241,5,1.-float(count)/game.wave_total(game.wave-1),GOLD)
 	txt("%s    /    %02d:%02d"%[game.LEVELS[game.difficulty],int(game.elapsed/60),int(game.elapsed)%60],40,143,17,PALE,heavy,0,true)
 	slab(1306,31,258,84,GLASS)
 	txt("击杀",1327,65,17,DIM)
 	txt("%03d"%game.kills,1380,67,25,PALE,digits)
 	txt("%06d"%game.score,1544,71,33,GOLD,digits,2)
-	txt("F1  手册     /     ESC  暂停",1542,98,15,DIM,normal,2)
+	txt("F1 手册    F2 图鉴    ESC 暂停",1542,98,15,DIM,normal,2)
 	compass()
 	var locks={}
 	if game.selected==2:
@@ -311,6 +279,8 @@ func battle():
 	elif tower.webbed>0.:
 		center_note("蛛网缠绕   /   射速减半    %.1f s"%tower.webbed,636,19)
 	elif game.tip_t>0:center_note(game.tip,670,18)
+	if tower.slimed>0.:
+		center_note("蚜虫黏液   /   精度下降    %.1f s"%tower.slimed,579,19)
 	if game.chain>=2 and game.chain_t>0:
 		txt("× %d"%game.chain,1522,184,42,GOLD,digits,2,true)
 		txt("连续击杀",1522,212,17,PALE,heavy,2,true)
@@ -339,6 +309,27 @@ func compass():
 		var diff=e.position-game.camera.position
 		var x=800+(rad_to_deg(atan2(diff.x,-diff.z))-yaw)*6.5
 		if abs(x-800)<270:draw_circle(Vector2(x,80),3.5 if diff.length()<18 else 2.4,RED if diff.length()<18 else GOLD)
+	for npc in game.dragonflies:
+		if npc.state==game.Dragonfly.EXIT:continue
+		var diff=npc.position-game.camera.position
+		var x=800+(rad_to_deg(atan2(diff.x,-diff.z))-yaw)*6.5
+		if abs(x-800)<270:draw_circle(Vector2(x,80),5.,game.Dragonfly.AQUA)
+
+func dragonfly_tags(target):
+	for npc in game.dragonflies:
+		if npc.state==game.Dragonfly.EXIT and not npc.cargo:continue
+		if not game.camera.is_position_in_frustum(npc.position):continue
+		var pt=local(game.camera.unproject_position(npc.position))
+		var dy=maxf(111.,pt.y-clampf(1180./npc.position.distance_to(game.camera.position),31.,96.))
+		if npc.state==game.Dragonfly.ORBIT:
+			var label="Q  魅惑蜻蜓" if npc==target else "蜻蜓"
+			txt(label,pt.x,dy-6,17,game.Dragonfly.AQUA,heavy,1,true)
+			bar(pt.x-25,dy,50,3,npc.time_left/game.Dragonfly.ORBIT_TIME,game.Dragonfly.AQUA)
+		else:
+			var center=Vector2(pt.x,dy-6)
+			draw_circle(center,17,Color(INK,.94))
+			draw_arc(center,16.,0.,TAU,36,game.Dragonfly.FRIEND,2.,true)
+			txt("友",center.x,center.y+7,20,game.Dragonfly.FRIEND,heavy,1)
 
 func tags(locks):
 	var left=0
@@ -377,6 +368,8 @@ func tags(locks):
 			var dy=clampf(y,103,706)
 			box(x-w*.5-2,dy-2,w+4,8,Color(INK,.85))
 			bar(x-w*.5,dy,w,4,e.hp/e.max_hp,col)
+			if e.heal_time>0.:
+				txt("+%d"%roundi(e.healed),x+w*.5+10,dy-20.*(1.-e.heal_time),18,SLIME,heavy,0,true)
 			if pt.y>746 and close:
 				line(Vector2(x-6,dy+12),Vector2(x,dy+18),col,3.)
 				line(Vector2(x,dy+18),Vector2(x+6,dy+12),col,3.)
@@ -391,6 +384,8 @@ func tags(locks):
 				txt(title,x,dy-9,18,RED if e.charge>.01 else GOLD,heavy,1,true)
 			elif e.kind==Pest.MIDGE and close:
 				txt("小黑蚊",x,dy-9,15,RED,heavy,1,true)
+			elif e.kind==Pest.APHID and e.cooldown>4.2:
+				txt("黏液  →  %02d"%(e.slime_target+1),x,dy-9,16,SLIME,heavy,1,true)
 			elif e.gnawing:
 				txt("巨鼠啃咬核心",x,dy-10,17,RED,heavy,1,true)
 			elif e.kind==Pest.MITE and e.web_timer>4.4:
@@ -410,6 +405,7 @@ func tags(locks):
 		else:
 			line(Vector2(x-5,y-4),Vector2(x,y),col)
 			line(Vector2(x,y),Vector2(x+5,y-4),col)
+	dragonfly_tags(target)
 	for spike in game.spines:
 		if spike.dead or game.camera.is_position_behind(spike.position):continue
 		var p=local(game.camera.unproject_position(spike.position))
@@ -439,6 +435,13 @@ func reticle():
 	var t=game.towers[game.selected]
 	var col=RED if t.locked>0 or t.disabled>0 else PALE
 	var w=13+game.recoil*590.
+	if t.slimed>0.:
+		col=SLIME
+		w+=19. if game.zoom else 12.
+		var extent=450.*Tower.SLIME_SPREAD/tan(deg_to_rad(game.camera.fov*.5))
+		for j in 12:
+			var a=TAU*j/12.
+			draw_arc(p,extent,a,a+.22,7,Color(SLIME,.84),2.5,true)
 	if t.idx==3:
 		w+=t.spread*t.spread*(28. if game.zoom else 17.)
 		if t.spin>0:
@@ -511,6 +514,9 @@ func equipment(lock_count):
 		elif a.webbed>0.:
 			txt("蛛网 ×½",x+56,805,16,MINT,heavy)
 			if a.locked<=0.:txt("%.1fs"%a.webbed,x+181,805,17,MINT,digits,2)
+		elif a.slimed>0.:
+			txt("黏液",x+56,805,16,SLIME,heavy)
+			if a.locked<=0.:txt("%.1fs"%a.slimed,x+181,805,17,SLIME,digits,2)
 		elif on:txt("手动",x+56,805,16,col,heavy)
 		elif i==1 and is_instance_valid(a.tracking) and a.locked<=0.:
 			txt("AI  "+Pest.NAMES[a.tracking.kind],x+56,805,16,col,heavy)
@@ -518,7 +524,7 @@ func equipment(lock_count):
 		if a.disabled>0.:box(x,770,199,4,RED)
 		elif a.locked>0:
 			txt("%.1fs"%a.locked,x+181,805,17,RED,digits,2)
-		elif a.webbed<=0. and not on and is_instance_valid(a.tracking):
+		elif a.webbed<=0. and a.slimed<=0. and not on and is_instance_valid(a.tracking):
 			draw_circle(Vector2(x+177,799),4,MINT)
 		txt(Tower.TITLE[i],x+14,839,20,PALE,heavy)
 		bar(x+15,852,167,5,a.heat,RED if a.locked>0 or a.heat>.8 else col)

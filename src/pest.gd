@@ -20,19 +20,19 @@ const DASH_TIME=.49
 const BITE_TIME=.105
 const ESCAPE_TIME=1.58
 enum MosquitoMove { WEAVE, DASH, BITE, ESCAPE }
-enum { HORNET, BEETLE, RAT, SPITTER, MITE, QUEEN, CATERPILLAR, MOSQUITO, MOTH, ANT, LOCUST, MIDGE, KILLER_BEE, SCORPION }
-const NAMES = ["裂颚黄蜂","重甲锹虫","棘背巨鼠","蚀液毒蝇","疾行蛛","渊甲虫后","巨型刺毛虫","赤腹母蚊","幻尘巨蛾","熔腹自爆蚁","变异蝗虫","小黑蚊","大型杀人蜂","剧毒蝎"]
+enum { HORNET, BEETLE, RAT, SPITTER, MITE, QUEEN, CATERPILLAR, MOSQUITO, MOTH, ANT, LOCUST, MIDGE, KILLER_BEE, SCORPION, APHID }
+const NAMES = ["裂颚黄蜂","重甲锹虫","棘背巨鼠","蚀液毒蝇","疾行蛛","渊甲虫后","巨型刺毛虫","赤腹母蚊","幻尘巨蛾","熔腹自爆蚁","变异蝗虫","小黑蚊","大型杀人蜂","剧毒蝎","小蚜虫"]
 const BEETLE_HP=485.
-const HEALTH = [128.,BEETLE_HP,388.,205.,93.,5700.,320.,149.,540.,81.,145.,30.,BEETLE_HP*2.,820.]
-const SPEED = [4.7,1.68,7.3,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,6.023*ANT_SPEED_FACTOR,4.13,6.3,10.4,5.65]
-const DAMAGE = [24.,58.,29.,38.,19.,84.,34.,31.,0.,62.,19.,22.,56.,46.]
-const SIZE = [.69,1.34,1.74,.88,.73,2.35,1.11,1.03,1.78,.97,1.13,.44,1.66,1.31]
-const RADII = [.79,1.75,1.98,1.09,.79,3.18,1.23,1.13,3.12,.95,1.18,.49,2.02,1.98]
+const HEALTH = [128.,BEETLE_HP,388.,205.,93.,5700.,320.,149.,540.,81.,145.,30.,BEETLE_HP*2.,820.,52.]
+const SPEED = [4.7,1.68,7.3,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,6.023*ANT_SPEED_FACTOR,4.13,6.3,10.4,5.65,2.48]
+const DAMAGE = [24.,58.,29.,38.,19.,84.,34.,31.,0.,62.,19.,22.,56.,46.,0.]
+const SIZE = [.69,1.34,1.74,.88,.73,2.35,1.11,1.03,1.78,.97,1.13,.44,1.66,1.31,.58]
+const RADII = [.79,1.75,1.98,1.09,.79,3.18,1.23,1.13,3.12,.95,1.18,.49,2.02,1.98,.72]
 const GNAW_PERIOD=.62
 const GNAW_DAMAGE=12.
 const WEB_RANGE=26.
-const LIFT = [0.,.91,.85,0.,.87,1.04,.89,0.,0.,.79,.77,0.,0.,.89]
-const SCORE = [80,160,90,130,70,1200,155,115,200,95,120,40,420,360]
+const LIFT = [0.,.91,.85,0.,.87,1.04,.89,0.,0.,.79,.77,0.,0.,.89,.91]
+const SCORE = [80,160,90,130,70,1200,155,115,200,95,120,40,420,360,45]
 
 # The group survives its first casualty. It holds no references to the pests.
 class MidgeGroup:
@@ -52,6 +52,10 @@ var max_hp=1.
 var move_speed=1.
 var radius=1.
 var cooldown=0.
+var meal_timer=0.
+var healed=0.
+var heal_time=0.
+var slime_target=-1
 var target=Vector3.ZERO
 var altitude=0.
 var flying=false
@@ -92,16 +96,16 @@ var bone=Color("ffdf94")
 var hot=Color("ff2b0b")
 var gold=Color("f9971f")
 
-func setup(t,strength=1.):
+func setup(t,strength=1.,preview=false):
 	kind=t
 	flying=t in [HORNET,SPITTER,MOSQUITO,MOTH,LOCUST,MIDGE,KILLER_BEE]
 	max_hp=HEALTH[t]*(1. if t==MIDGE else strength)
 	hp=max_hp
 	radius=RADII[t]*BODY_SCALE
-	move_speed=SPEED[t]*randf_range(.88,1.15)
-	phase=randf()*TAU
-	altitude=randf_range(4.5,10.2)
-	cooldown=randf_range(.3,1.25)
+	move_speed=SPEED[t]*(1. if preview else randf_range(.88,1.15))
+	phase=0. if preview else randf()*TAU
+	altitude=6. if preview else randf_range(4.5,10.2)
+	cooldown=1. if preview else randf_range(.3,1.25)
 	if not library.has(t): craft()
 	var models=library[t]
 	scale=Vector3.ONE*SIZE[t]*BODY_SCALE
@@ -154,6 +158,7 @@ func craft():
 		MIDGE: Colony.midge(g)
 		KILLER_BEE: Colony.killer_bee(g)
 		SCORPION: Colony.scorpion(g)
+		APHID: Colony.aphid(g)
 	var meshes=[g.mesh()]
 	for side in [-1,1]:
 		build_legs(g,side)
@@ -359,6 +364,7 @@ func build_legs(g,s):
 			g.tube(b,b+Vector3(s*.27,.22,.0),w,.01,bone,4)
 
 func animate(dt,showcase=false):
+	heal_time=maxf(0.,heal_time-dt)
 	clock+=dt
 	var t=clock*(4.3 if showcase else 7.+move_speed*1.68)+phase
 	for j in 2:

@@ -3,6 +3,7 @@ extends Node3D
 const Swarm=preload("res://src/swarm.gd")
 const Valley=preload("res://src/valley.gd")
 const Pest=preload("res://src/pest.gd")
+const Dragonfly=preload("res://src/dragonfly.gd")
 const Tower=preload("res://src/tower.gd")
 const Arc=preload("res://src/flight.gd")
 const FX=preload("res://src/effects.gd")
@@ -10,6 +11,11 @@ const Hud=preload("res://src/hud.gd")
 enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST, STAGES }
 const CORE_HP=[1800.,2000.,900.]
 const WAVES=[90,114,144,168,192,216]
+var aphid_schedule=[]
+var preview_map=-1
+var preview_schedule=[]
+var base_spawned=0
+var aphids_spawned=0
 const DENSITY=1.5
 # Waves 4-6 ramped up too fast, so their spawn density is eased by 10% / 16% / 25%.
 # Only the interval between groups grows; each group still spawns the same number of pests.
@@ -25,6 +31,10 @@ var max_hp=CORE_HP[1]
 var summoned=0
 var detonated=0
 var midges_detonated=0
+var aphids_eaten=0
+var dragonflies=[]
+var dragonfly_meter=0
+const DRAGONFLY_INTERVAL=20
 var special_groups=[]
 var reserved=0
 const WAVE_NAMES=["初袭","地下奔流","毒雾来袭","甲壳洪流","天幕失守","虫后降临"]
@@ -214,8 +224,33 @@ func set_map(id):
 	valley=Valley.new()
 	add_child(valley)
 	map_id=id
+	aphid_schedule=plan_aphids(id)
 	valley.build(id)
 	apply_quality()
+
+func plan_aphids(id):
+	# Plan extra aphids independently of combat RNG so stage previews, retries
+	# and saved maps agree on totals. Never spend a regular or boss slot.
+	var rng=RandomNumberGenerator.new()
+	rng.seed=id
+	var schedule=[]
+	for count in WAVES:
+		var slots=[]
+		var next=rng.randi_range(7,10)
+		while next<=count:
+			slots.append(next)
+			next+=rng.randi_range(7,10)
+		schedule.append(slots)
+	return schedule
+
+func wave_total(index,seed_id=map_id):
+	if seed_id!=map_id:
+		# A continuation uses the saved terrain even after rolling a new map.
+		if preview_map!=seed_id:
+			preview_map=seed_id
+			preview_schedule=plan_aphids(seed_id)
+		return WAVES[index]+preview_schedule[index].size()
+	return WAVES[index]+aphid_schedule[index].size()
 
 func fit_resolution():
 	var window_height=maxf(1.,get_window().size.y)
@@ -229,8 +264,9 @@ func apply_quality():
 		if n is DirectionalLight3D and n.light_energy>1: n.shadow_enabled=quality>0
 
 func clear_battle():
-	for e in bugs+display:
+	for e in bugs+display+dragonflies:
 		if is_instance_valid(e):e.free()
+	dragonflies.clear()
 	bugs.clear()
 	display.clear()
 	queen=null
@@ -293,7 +329,8 @@ func save_wave():
 	progress.set_value(section,"checkpoint",{
 		"wave":wave,"map":map_id,"hp":hp,"score":score,"kills":kills,
 		"manual":manual_kills,"elapsed":elapsed,"summoned":summoned,
-		"detonated":detonated,"midges":midges_detonated,"intercepted":intercepted
+		"detonated":detonated,"midges":midges_detonated,"intercepted":intercepted,
+		"dragonfly_meter":dragonfly_meter,"aphids_eaten":aphids_eaten
 	})
 	save_failed=progress.save(PROGRESS_PATH)!=OK
 
@@ -318,6 +355,8 @@ func begin(first=1,saved={}):
 	summoned=saved.get("summoned",0)
 	detonated=saved.get("detonated",0)
 	midges_detonated=saved.get("midges",0)
+	aphids_eaten=saved.get("aphids_eaten",0)
+	dragonfly_meter=saved.get("dragonfly_meter",0)
 	intercepted=saved.get("intercepted",0)
 	max_hp=CORE_HP[difficulty]
 	hp=saved.get("hp",max_hp)
@@ -346,6 +385,7 @@ func begin(first=1,saved={}):
 		t.locked=0.
 		t.disabled=0.
 		t.webbed=0.
+		t.slimed=0.
 		t.heat_factor=.5 if difficulty==0 else 1.
 		t.cool_factor=Tower.EASY_COOLING if difficulty==0 else 1.
 		t.auto_rest=0.
@@ -365,6 +405,8 @@ func cooldown_for(i):
 func start_wave():
 	wave+=1
 	remaining=WAVES[wave-1]
+	base_spawned=0
+	aphids_spawned=0
 	special_groups.clear()
 	reserved=0
 	plan_groups(Pest.MIDGE,2*ceili(wave*.5),.35)
@@ -430,6 +472,7 @@ func _input(event):
 	handle_input(event)
 
 func handle_input(event):
+	if mode==BOOK and hud.manual.handle(event):return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k=event.physical_keycode
 		if k==KEY_F3:
@@ -442,8 +485,8 @@ func handle_input(event):
 		if k==KEY_M:
 			option("sound")
 			return
-		if k==KEY_F1:
-			option("book")
+		if k in [KEY_F1,KEY_F2]:
+			option("book" if k==KEY_F1 else "atlas")
 			return
 		if k==KEY_ESCAPE:
 			if mode==PLAY: pause()
@@ -494,6 +537,9 @@ func handle_input(event):
 
 func option(action):
 	sound("ping",-14.)
+	if mode==BOOK and action.begins_with("manual_"):
+		hud.manual.choose(action.trim_prefix("manual_"))
+		return
 	match action:
 		"difficulty0","difficulty1","difficulty2":
 			if mode==TITLE:
@@ -514,14 +560,18 @@ func option(action):
 		"quit": shutdown()
 		"menu": to_menu()
 		"resume": resume()
-		"book":
-			if mode==BOOK:
+		"book","atlas":
+			if mode==BOOK and (hud.manual.tab==0)==(action=="book"):
 				option("back")
 			else:
-				if mode==PLAY: pause()
-				previous=mode
-				mode=BOOK
-		"back": mode=previous
+				if mode!=BOOK:
+					if mode==PLAY: pause()
+					previous=mode
+					mode=BOOK
+				hud.manual.open(0 if action=="book" else 1)
+		"back":
+			hud.manual.close()
+			mode=previous
 		"sound":
 			muted=not muted
 			AudioServer.set_bus_mute(0,muted)
@@ -589,7 +639,9 @@ func _process(delta):
 	if report_fps and timer>4.0:
 		report_fps=false
 		print("Swarmfall | ",get_window().size," | ",Engine.get_frames_per_second()," FPS | focused=",get_window().has_focus())
-	if mode==TITLE or (mode==BOOK and previous==TITLE):
+	if mode==BOOK:
+		hud.manual.tick(dt)
+	elif mode==TITLE:
 		for e in display:
 			e.animate(dt,true)
 			if e.flying:
@@ -622,6 +674,11 @@ func tick(dt):
 	if mode!=PLAY:return
 	for e in bugs:
 		if not e.dead: invasion(e,dt)
+	for i in range(dragonflies.size()-1,-1,-1):
+		var npc=dragonflies[i]
+		if npc.advance(self,dt):
+			dragonflies.remove_at(i)
+			npc.queue_free()
 	for tower in towers:
 		operate(tower,dt)
 	move_flights(dt)
@@ -662,7 +719,7 @@ func spawn_special():
 			var side=center.cross(Vector3.UP).normalized()
 			for j in group.size:
 				var p=center+side*(j-(group.size-1)*.5)*3.9
-				var midge=spawn(k,lane,p+center.normalized()*randf_range(-3.,3.))
+				var midge=spawn(k,lane,p+center.normalized()*randf_range(-3.,3.),j==0)
 				midge.midge_group=flock
 		elif k==Pest.ANT:
 			# A simultaneous rush across several lanes gives the faster ants
@@ -677,7 +734,7 @@ func spawn_special():
 	return false
 
 func remaining_units():
-	var n=remaining
+	var n=remaining+aphid_schedule[wave-1].size()-aphids_spawned
 	var flocks={}
 	for e in bugs:
 		if e.dead:continue
@@ -728,7 +785,7 @@ func direct_wave(dt):
 		save_wave()
 		if wave==WAVES.size():finish(true)
 
-func spawn(k,lane,near_queen=null):
+func spawn(k,lane,near_queen=null,counted=true):
 	var p=valley.nests[lane]
 	if near_queen!=null:p=near_queen
 	else:p+=(Vector3(randf_range(-1.85,1.85),0,randf_range(.0,1.7))-p.normalized()*3.6)*Valley.EXTENT
@@ -739,6 +796,10 @@ func spawn(k,lane,near_queen=null):
 	if k==Pest.RAT:
 		goal=Vector3(0,0,-7.72).rotated(Vector3.UP,roundf(goal.x*.7)*.215)
 	if k==Pest.ANT:goal=Vector3(randf_range(-1.,1.),0,-4.8)
+	if k==Pest.APHID:
+		e.slime_target=Swarm.slime_tower(self,e)
+		goal=Vector3(Tower.STATIONS[e.slime_target],0,-12.)
+		e.meal_timer=randf_range(.35,.9)
 	if k==Pest.SCORPION:goal=Vector3(0,0,-8.14).rotated(Vector3.UP,roundf(goal.x*.58)*.215)
 	if k==Pest.KILLER_BEE:
 		goal=Vector3(randf_range(-15.,15.),0,randf_range(-34.,-26.))
@@ -757,6 +818,23 @@ func spawn(k,lane,near_queen=null):
 	e.rotation.y=atan2(goal.x-p.x,goal.z-p.z)
 	bugs.append(e)
 	fx.impact(e.position,FX.FIRE,1.24)
+	if wave>=2 and counted:
+		dragonfly_meter+=1
+		if dragonfly_meter>=DRAGONFLY_INTERVAL:
+			dragonfly_meter-=DRAGONFLY_INTERVAL
+			var npc=Dragonfly.new()
+			add_child(npc)
+			var center=e.position.move_toward(Pest.CORE_EDGE,4.)
+			center.y=clampf(e.position.y+1.55,4.,10.)
+			npc.setup(center)
+			dragonflies.append(npc)
+	if counted and k!=Pest.APHID:
+		base_spawned+=1
+		var slots=aphid_schedule[wave-1]
+		if aphids_spawned<slots.size() and base_spawned==slots[aphids_spawned]:
+			aphids_spawned+=1
+			var offset=Vector3.RIGHT.rotated(Vector3.UP,randf()*TAU)*2.
+			spawn(Pest.APHID,lane,e.position+offset)
 	return e
 
 func closest(pos,heavy=false):
@@ -800,6 +878,7 @@ func invasion(e,dt):
 		e.thorax.position.z=0.
 		e.thorax.rotation.x=0.
 	if e.kind==Pest.MITE:e.web_timer=maxf(0.,e.web_timer-dt)
+	if e.kind==Pest.APHID and e.charmed<=0. and Swarm.try_feed(self,e,dt):return
 	if e.charmed>0:
 		e.charmed=maxf(0.,e.charmed-dt)
 		e.charge=0.
@@ -851,6 +930,9 @@ func invasion(e,dt):
 		Swarm.moth(self,e,d)
 		return
 	if e.kind==Pest.MITE and e.web_timer<=0.:Swarm.throw_web(self,e)
+	if e.kind==Pest.APHID:
+		Swarm.aphid(self,e)
+		return
 	if e.kind==Pest.SCORPION:
 		Swarm.scorpion(self,e,d,dt)
 		return
@@ -895,14 +977,17 @@ func fire_spine(e):
 	sound("swish",-12.,1.32)
 	return first
 
+func attackables(player):
+	return bugs+dragonflies if player and not dragonflies.is_empty() else bugs
+
 func aim():
 	var pos=camera.position
 	var dir=-camera.basis.z
 	var target=null
 	var depth=119.
 	var focus=Vector3.ZERO
-	for e in bugs:
-		if e.dead:continue
+	for e in attackables(true):
+		if not can_hit(e,true):continue
 		var v=e.position-pos
 		var along=v.dot(dir)
 		if along>0. and along<depth and (v-dir*along).length()<=e.radius+along*.012:
@@ -968,7 +1053,7 @@ func operate_missiles(t,dt):
 	if t.delay>0. or (not active and t.auto_rest>0.):return
 	# Only explicit fire may hit a charmed pest or intercept a spine.
 	var target=aim()[0] if active else null
-	var override=target is Arc or (target!=null and target.charmed>0.)
+	var override=target is Arc or target is Dragonfly or (target!=null and target.charmed>0.)
 	if not override:target=missile_target(t.origin,active)
 	t.tracking=target
 	if not target:return
@@ -1036,8 +1121,8 @@ func shoot(t,muzzle,p,target,auto_fire,dt,override=false):
 	elif i==3 and not auto_fire and target and dt>0.:
 		# Partially compensate for center snap at launch. No guidance in flight.
 		p+=((target.position-target.last_position)*(.6*travel/dt)).limit_length(1.4)
-	if i==3:p=t.spread_point(muzzle,p)
-	if i==3 or target is Arc:travel=muzzle.distance_to(p)/Tower.SPEED[i]
+	if i==3 or (t.slimed>0. and i!=2):p=t.spread_point(muzzle,p)
+	travel=muzzle.distance_to(p)/Tower.SPEED[i]
 	match i:
 		0:send_flight(Arc.BURST,muzzle,p,clampf(travel,.09,1.5),power,Tower.BURST_RADIUS,i,null,not auto_fire)
 		1:send_flight(Arc.HEAVY,muzzle,p,clampf(travel,.16,1.78),power,Tower.HEAVY_RADIUS,i,null,not auto_fire)
@@ -1062,7 +1147,9 @@ func intercept(spike):
 	notice("毒刺击落   +25" if spike.kind==Arc.GUIDED else "飞刺击落   +25",.79)
 
 func can_hit(e,manual):
-	return is_instance_valid(e) and not e.dead and (manual or (not e is Arc and e.charmed<=0.))
+	if not is_instance_valid(e):return false
+	if e is Dragonfly:return manual and e.state!=Dragonfly.EXIT
+	return not e.dead and (manual or (not e is Arc and e.charmed<=0.))
 
 # A HEX bolt fired by a charmed pest only tracks normal pests, and a bolt fired
 # back at it only tracks charmed pests.
@@ -1082,7 +1169,7 @@ func crosses(f,old_point,new_point,radius):
 func first_contact(f):
 	var result=null
 	var nearest=INF
-	for e in bugs:
+	for e in attackables(f.manual):
 		if not can_hit(e,f.manual or f.kind==Arc.MOLTEN):continue
 		var padding=.19 if f.kind==Arc.STREAM else (.95 if f.kind==Arc.BURST else .29)
 		var hit=crosses(f,e.last_position,e.position,e.radius+padding)
@@ -1115,10 +1202,13 @@ func expand_burst(f,dt):
 	f.burst_age+=dt
 	var u=minf(1.,f.burst_age/Arc.BURST_TIME)
 	var radius=f.r*(.1+.9*u*(2.-u))
-	for e in bugs:
+	for e in attackables(f.manual):
 		if not can_hit(e,f.manual) or f.burst_hits.has(e.get_instance_id()):continue
 		var d=blast_distance(e,f.position)
 		if d>radius:continue
+		if e is Dragonfly:
+			e.depart()
+			continue
 		f.burst_hits[e.get_instance_id()]=true
 		var scale_factor=lerpf(.76,.32,d/f.r)
 		if e.kind==Pest.MIDGE:scale_factor=maxf(scale_factor,.41)
@@ -1150,8 +1240,8 @@ func guide_missile(f):
 
 func missile_impact(f,target):
 	if target:hurt(target,f.power,f.owner,f.player_launched)
-	for e in bugs:
-		if e==target or not can_hit(e,f.manual):continue
+	for e in attackables(f.player_launched):
+		if e==target or not can_hit(e,f.player_launched if e is Dragonfly else f.manual):continue
 		var d=blast_distance(e,f.position)
 		if d<f.r:hurt(e,f.power*Tower.SEEKER_SPLASH*(1.-d/f.r),f.owner,f.player_launched)
 	fx.burst(f.position,f.color,f.r*.81)
@@ -1229,7 +1319,13 @@ func move_flights(dt):
 		if f.owner==-2 and not f.dead:
 			f.draw_trail(fx)
 			if f.t>=f.duration:
-				if f.kind==Arc.WEB:
+				if f.kind==Arc.SLIME:
+					var tower=towers[f.tower_id]
+					if tower.idx!=2:
+						tower.slimed=Tower.SLIME_TIME
+						fx.burst(f.position,f.color,1.1)
+						sound("acid",-14.,.81)
+				elif f.kind==Arc.WEB:
 					var tower=towers[f.tower_id]
 					tower.webbed=Tower.WEB_TIME
 					fx.impact(f.position,f.color,1.45)
@@ -1274,7 +1370,7 @@ func blast_distance(e,p):
 
 func blast(p,r,power,owner,manual):
 	if manual:clear_spines(p,r)
-	for e in bugs:
+	for e in attackables(manual):
 		if not can_hit(e,manual):continue
 		var d=blast_distance(e,p)
 		if d<=r: hurt(e,power*(1.-.58*d/r),owner,manual)
@@ -1294,7 +1390,15 @@ func resolve_midge(e,exploded):
 	if exploded:midges_detonated+=1
 	return not exploded
 
-func hurt(e,power,owner,manual=true,allow_charmed=false):
+func capture_prey(e):
+	# Remove the victim from combat, but keep the mesh for the carry animation.
+	bugs.erase(e)
+	hurt(e,e.hp,-1,false,false,true)
+
+func hurt(e,power,owner,manual=true,allow_charmed=false,captured=false):
+	if e is Dragonfly:
+		if manual and e.state!=Dragonfly.EXIT:e.depart()
+		return
 	if e.dead or (e.charmed>0 and not manual and not allow_charmed):return
 	e.hp-=power
 	e.recent=1.67
@@ -1303,6 +1407,7 @@ func hurt(e,power,owner,manual=true,allow_charmed=false):
 	if e.hp<=0:
 		e.dead=true
 		if e.kind==Pest.MIDGE and not resolve_midge(e,false):
+			if captured:return
 			fx.burst(e.position,Color("ff2953"),e.radius*1.42)
 			sound("pop",-18.,randf_range(.83,1.4))
 			return
@@ -1318,6 +1423,7 @@ func hurt(e,power,owner,manual=true,allow_charmed=false):
 				chime_t=.09
 				sound("ping",-16.,1.+minf(.7,chain*.048))
 		score+=Pest.SCORE[e.kind]+(mini(chain,10)*5 if manual else 0)
+		if captured:return
 		if e.kind==Pest.ANT:
 			Swarm.ant_burst(self,e,true)
 			return
@@ -1355,6 +1461,11 @@ func cast(i):
 		0:
 			var n=0
 			var elites=0
+			var friends=0
+			for npc in dragonflies:
+				if npc.state==Dragonfly.ORBIT and npc.position.distance_to(p)<CHARM_RADIUS:
+					npc.befriend(CHARM_DURATION)
+					friends+=1
 			for e in bugs:
 				if e.dead:continue
 				var duration=charm_duration(e.kind)
@@ -1365,15 +1476,19 @@ func cast(i):
 					e.recent=duration
 					if duration==ELITE_CHARM_DURATION:elites+=1
 					n+=1
-			if n==0:
+			if n+friends==0:
 				notice("范围内没有可魅惑的害虫",1.25)
 				return
-			fx.burst(p,FX.MAGIC,2.7)
-			fx.circle(ground,FX.MAGIC,CHARM_RADIUS,1.52)
+			var charm_color=Dragonfly.FRIEND if friends>0 else FX.MAGIC
+			fx.burst(p,charm_color,2.7)
+			fx.circle(ground,charm_color,CHARM_RADIUS,1.52)
 			var detail="持续 %d 秒"%CHARM_DURATION
 			if elites==n:detail="小首领 %d 秒"%ELITE_CHARM_DURATION
 			elif elites>0:detail="普通 %d 秒  ·  小首领 %d 秒"%[CHARM_DURATION,ELITE_CHARM_DURATION]
-			notice("魅惑成功  × %d    /    "%n+detail)
+			var message="魅惑成功  × %d    /    "%n+detail
+			if friends>0:
+				message="蜻蜓捕食中" if n==0 else "蜻蜓捕食中   ·   "+message
+			notice(message)
 			sound("charm",-7.)
 		1:
 			fx.circle(ground,FX.FIRE,14.,1.75)

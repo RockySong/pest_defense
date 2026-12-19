@@ -1,10 +1,10 @@
 extends RefCounted
 # One gameplay object per visible shot. Time and curves are in game units.
 const Forge=preload("res://src/forge.gd")
-enum { BURST, HEAVY, SEEKER, ACID, SKY, CLUSTER, STREAM, SPINE, HEX, MIST, VENOM, GUIDED, WEB, MOLTEN }
-const SIZE=[.042,.105,.059,.143,.27,.104,.034,.08,.069,.11,.105,.107,.051,.117]
-const COLOR=["ffbe43","ffad41","89ffe6","9aff37","ffcf57","ff8925","ff3922","ff5574","e16bff","86d9fa","83461e","ec57ff","b3edff","ff6416"]
-const FALL=[5.6,6.3,6.4,4.3,5.2,5.8,4.6,4.6,5.1,.7,3.64,1.74,3.2,11.8]
+enum { BURST, HEAVY, SEEKER, ACID, SKY, CLUSTER, STREAM, SPINE, HEX, MIST, VENOM, GUIDED, WEB, MOLTEN, SLIME }
+const SIZE=[.042,.105,.059,.143,.27,.104,.034,.08,.069,.11,.105,.107,.051,.117,.16]
+const COLOR=["ffbe43","ffad41","89ffe6","9aff37","ffcf57","ff8925","ff3922","ff5574","e16bff","86d9fa","83461e","ec57ff","b3edff","ff6416","c0ff37"]
+const FALL=[5.6,6.3,6.4,4.3,5.2,5.8,4.6,4.6,5.1,.7,3.64,1.74,3.2,11.8,4.7]
 const BURST_TIME=.16
 static var spike_mesh
 static var venom_mesh

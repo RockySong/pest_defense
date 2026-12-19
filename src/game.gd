@@ -8,12 +8,15 @@ const Arc=preload("res://src/flight.gd")
 const FX=preload("res://src/effects.gd")
 const Hud=preload("res://src/hud.gd")
 enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST }
-const CORE=1800.
+const CORE_HP=[1800.,2000.,900.]
 const WAVES=[90,114,144,168,192,216]
 const DENSITY=1.5
+# Waves 4-6 ramped up too fast, so their spawn density is eased by 10% / 16% / 25%.
+# Only the interval between groups grows; each group still spawns the same number of pests.
+const WAVE_DENSITY=[1.,1.,1.,.9,.84,.75]
 const LEVELS=["简单","普通","困难"]
 var difficulty=1
-var max_hp=CORE
+var max_hp=CORE_HP[1]
 var summoned=0
 var detonated=0
 const WAVE_NAMES=["初袭","地下奔流","毒雾来袭","甲壳洪流","天幕失守","虫后降临"]
@@ -25,11 +28,11 @@ const DRAWS=[
 	[0,0,7,7,3,3,1,4,2,8,10,9,10],
 	[1,2,6,3,7,4,4,0,8,10,9,9]]
 const COOLDOWNS=[8.8,17.92,14.56]
-const EASY_COOLDOWN=.9375
+const EASY_COOLDOWN=.750
 const CHARM_RADIUS=5.75
 const CHARM_DURATION=6.
-const SKY_DAMAGE=450.
-const CLUSTER_DAMAGE=75.
+const SKY_DAMAGE=520.
+const CLUSTER_DAMAGE=88.
 const SPINE_VOLLEY=3
 const SKILLS=["信息素魅惑","天坠导弹","集束轰炸"]
 var valley
@@ -71,9 +74,12 @@ var banner=""
 var banner_t=0.
 var tip=""
 var tip_t=0.
-var hp=CORE
+var hp=CORE_HP[1]
+var burst_count=0
+var burst_timer=0.
 var cds=[0.,0.,0.]
 var music
+var motor
 var channels=[]
 var snd={}
 var muted=false
@@ -151,8 +157,37 @@ func create_audio():
 	music.stream.loop=true
 	add_child(music)
 	music.volume_db=-14
-	if DisplayServer.get_name()!="headless":music.play()
+	if DisplayServer.get_name()!="headless":
+		music.play()
+		motor=AudioStreamPlayer.new()
+		motor.stream=rotor_loop()
+		add_child(motor)
 	AudioServer.set_bus_mute(0,muted)
+
+func rotor_loop():
+	# Integer cycles keep the synthesized motor seamless at every playback speed.
+	var clip=AudioStreamWAV.new()
+	clip.format=AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate=24000
+	clip.loop_mode=AudioStreamWAV.LOOP_FORWARD
+	clip.loop_end=4800
+	var data=PackedByteArray()
+	data.resize(clip.loop_end*2)
+	for j in clip.loop_end:
+		var phase=TAU*j/clip.loop_end
+		var body=sin(phase*23.)+.35*sin(phase*46.)+.12*sin(phase*138.)
+		data.encode_s16(j*2,roundi(18000.*body*(.85+.15*cos(phase*6.))))
+	clip.data=data
+	return clip
+
+func motor_sound(t,manual):
+	if not motor:return
+	if not manual or t.spin<=0.:
+		if motor.playing:motor.stop()
+		return
+	motor.pitch_scale=.55+t.spin*t.rate/2100.
+	motor.volume_db=linear_to_db(.085*t.spin)
+	if not motor.playing:motor.play()
 
 func sound(id,level=-8.,speed=1.):
 	if muted or (probe and DisplayServer.get_name()=="headless"): return
@@ -243,8 +278,10 @@ func begin():
 	score=0
 	summoned=0
 	detonated=0
-	max_hp=CORE*.5 if difficulty==2 else CORE
+	max_hp=CORE_HP[difficulty]
 	hp=max_hp
+	burst_count=0
+	burst_timer=0.
 	recoil=0
 	shake=0
 	hit_time=0
@@ -272,6 +309,7 @@ func begin():
 		t.auto_rest=0.
 		t.kick=0.
 		t.spin=0.
+		t.spread=0.
 		t.rotation=Vector3(-.16,0,0)
 	mode=PLAY
 	set_control(true)
@@ -300,6 +338,7 @@ func finish(win):
 	save_settings()
 
 func set_control(capture):
+	if motor and not capture:motor.stop()
 	fire_tap=false
 	firing=false
 	zoom=false
@@ -452,7 +491,8 @@ func switch_to(i):
 	mouse_sway=Vector2.ZERO
 	update_camera(.01)
 	sound("switch",-9.,.9+.07*i)
-	notice("接管  %02d    /    %s"%[i+1,Tower.MODEL[i]],1.05)
+	if i==2:notice("导弹自动巡猎   /   无需瞄准或按住左键",1.8)
+	else:notice("接管  %02d    /    %s"%[i+1,Tower.MODEL[i]],1.05)
 
 func point_at(p):
 	var d=p-towers[selected].origin
@@ -502,6 +542,7 @@ func tick(dt):
 	recoil=move_toward(recoil,0.,dt*.12)
 	shake=move_toward(shake,0.,dt*.088)
 	hit_time-=dt
+	burst_timer-=dt
 	damage_time-=dt
 	chime_t-=dt
 	banner_t-=dt
@@ -529,7 +570,8 @@ func tick(dt):
 	if hp<=0:finish(false)
 
 func group_interval():
-	return (randf_range(2.01,2.66)-wave*.025+maxi(0,wave-3)*.084)/DENSITY
+	var density=DENSITY*WAVE_DENSITY[clampi(wave-1,0,WAVE_DENSITY.size()-1)]
+	return (randf_range(2.01,2.66)-wave*.025+maxi(0,wave-3)*.084)/density
 
 func direct_wave(dt):
 	if intermission>0:
@@ -737,24 +779,70 @@ func aim():
 			depth=clampf((valley.height(pt.x,pt.z)-pos.y)/dir.y,4.,64.)
 	return [null,pos+dir*depth]
 
+# A launch reserves only its direct hit. Once it misses or changes targets,
+# the original pest is eligible for another shot without any timer.
+func missile_target(origin,prioritize,reach=INF):
+	var pending={}
+	for f in flights:
+		if f.kind!=Arc.SEEKER or f.dead or not is_instance_valid(f.follow):continue
+		pending[f.follow]=pending.get(f.follow,0.)+f.power
+	var best=INF
+	var target=null
+	for e in bugs:
+		if not can_hit(e,false) or pending.get(e,0.)>=e.hp:continue
+		var distance=origin.distance_to(e.position)
+		if distance>reach:continue
+		var cost=distance
+		if prioritize:
+			match e.kind:
+				Pest.ANT:cost-=14.
+				Pest.MOSQUITO:cost-=18. if e.mosquito_move==Pest.MosquitoMove.DASH else 9.
+				Pest.LOCUST:cost-=12. if e.jump_phase>0. else 6.
+				Pest.MITE:cost-=8.
+				Pest.RAT,Pest.HORNET:cost-=4.
+		if cost<best:
+			best=cost
+			target=e
+	return target
+
+func operate_missiles(t,dt):
+	var active=selected==t.idx
+	if t.disabled>0. or t.locked>0.:
+		t.tracking=null
+		return
+	if t.delay>0. or (not active and t.auto_rest>0.):return
+	# Only explicit fire may hit a charmed pest or intercept a spine.
+	var target=aim()[0] if active and (firing or fire_tap) else null
+	var override=target is Arc or (target!=null and target.charmed>0.)
+	if not override:target=missile_target(t.origin,active)
+	t.tracking=target
+	if not target:return
+	if not active:
+		var dir=target.position-t.origin
+		t.rotation=Vector3(atan2(dir.y,Vector2(dir.x,dir.z).length()),atan2(-dir.x,-dir.z),0)
+	shoot(t,t.discharge(not active),target.position,target,not active,dt,override)
+
 func operate(t,dt):
 	t.cycle(dt)
-	if t.disabled>0.:
-		t.tracking=null
+	if t.idx==2:
+		operate_missiles(t,dt)
 		return
 	var auto_fire=t.idx!=selected
 	var target
 	var p
-	if auto_fire:
+	if auto_fire and t.disabled<=0.:
 		target=closest(t.origin)
-		t.tracking=target
-		if not target:return
+	t.tracking=target
+	var trigger=(target!=null and t.auto_rest<=0.) if auto_fire else (firing or fire_tap)
+	if t.idx==3:
+		t.drive(dt,trigger,zoom and not auto_fire)
+		motor_sound(t,not auto_fire)
+	if t.disabled>0.:return
+	if auto_fire and target:
 		p=target.position
 		var dir=p-t.origin
 		t.rotation=Vector3(atan2(dir.y,Vector2(dir.x,dir.z).length()),atan2(-dir.x,-dir.z),0)
-		if t.auto_rest>0:return
-	elif not firing and not fire_tap:return
-	if t.locked>0:return
+	if not trigger or t.locked>0:return
 	while t.delay<=0. and t.locked<=0. and (not auto_fire or t.auto_rest<=0):
 		if auto_fire:
 			if target.dead:
@@ -765,44 +853,41 @@ func operate(t,dt):
 			var focus=aim()
 			target=focus[0]
 			p=focus[1]
-			if t.idx==2 and not target:
-				var best_angle=.89
-				for e in bugs:
-					if e.dead or e.charmed>0: continue
-					var angle=-camera.basis.z.dot((e.position-camera.position).normalized())
-					if angle>best_angle:
-						best_angle=angle
-						target=e
-						p=e.position
 		var muzzle=t.discharge(auto_fire)
-		shoot(t,muzzle,p,target,auto_fire)
+		shoot(t,muzzle,p,target,auto_fire,dt)
 		if not auto_fire and not firing:break
 		if not auto_fire and t.locked>0:
 			notice("过热  /  正在冷却",1.45)
 			sound("warn",-11.)
 
-func shoot(t,muzzle,p,target,auto_fire):
+func shoot(t,muzzle,p,target,auto_fire,dt,override=false):
 	var i=t.idx
-	var col=Color(Tower.HUES[i])
+	var col=Color(Arc.COLOR[Arc.BURST]) if i==0 else Color(Tower.HUES[i])
 	var power=Tower.FORCE[i]*(.44 if auto_fire else 1.23)
 	var width=[.034,.11,.075,.021][i]*(.65 if auto_fire else 1.)
-	if not auto_fire:
-		shake=maxf(shake,[.0019,.013,.0024,.0015][i])
-		recoil=minf(.025,recoil+[.003,.023,.002,.0009][i])
+	if not auto_fire and i!=2:
+		shake=maxf(shake,[.0038,.013,.0024,.0012][i])
+		recoil=minf(.025,recoil+[.007,.023,.002,.0007][i])
 	if i!=3 or t.shots%3==1:
-		sound(["ahead","nova","swish","viper"][i],[-11.,-5.,-12.,-13.][i]-(12. if auto_fire else 0.),randf_range(.89,1.1))
+		var pitch_scale=randf_range(.89,1.1)
+		if i==3:pitch_scale*=.82+.42*t.spin
+		elif i==0:pitch_scale*=.86
+		sound(["ahead","nova","swish","viper"][i],[-11.,-5.,-12.,-13.][i]-(12. if auto_fire else 0.),pitch_scale)
 	fx.emit("orb",muzzle,col,Vector3.ONE*(width*2.1+.048),.053,.51,.9)
-	var dist=muzzle.distance_to(p)
-	# Every shot produces a separate flight and trail, including both STREAM sides.
+	var travel=muzzle.distance_to(p)/Tower.SPEED[i]
 	if target is Arc:
-		var u=(target.t+dist/[61.,45.,34.,69.][i])/target.duration
+		var u=(target.t+travel)/target.duration
 		p=target.sample(minf(u,1.))
-		dist=muzzle.distance_to(p)
+	elif i==3 and not auto_fire and target and dt>0.:
+		# Partially compensate for center snap at launch. No guidance in flight.
+		p+=((target.position-target.last_position)*(.6*travel/dt)).limit_length(1.4)
+	if i==3:p=t.spread_point(muzzle,p)
+	if i==3 or target is Arc:travel=muzzle.distance_to(p)/Tower.SPEED[i]
 	match i:
-		0:send_flight(Arc.BURST,muzzle,p,clampf(dist/61.,.09,1.34),power,3.55,i,null,not auto_fire)
-		1:send_flight(Arc.HEAVY,muzzle,p,clampf(dist/45.,.16,1.78),power,5.62,i,null,not auto_fire)
-		2:send_flight(Arc.SEEKER,muzzle,p,clampf(dist/34.,.28,1.78),power,3.37,i,target,not auto_fire)
-		3:send_flight(Arc.STREAM,muzzle,p,clampf(dist/69.,.075,1.26),power,0.,i,null,not auto_fire)
+		0:send_flight(Arc.BURST,muzzle,p,clampf(travel,.09,1.5),power,Tower.BURST_RADIUS,i,null,not auto_fire)
+		1:send_flight(Arc.HEAVY,muzzle,p,clampf(travel,.16,1.78),power,5.62,i,null,not auto_fire)
+		2:send_flight(Arc.SEEKER,muzzle,p,clampf(travel,.18,1.78),power if auto_fire else Tower.SEEKER_DAMAGE,Tower.SEEKER_RADIUS,i,target,override)
+		3:send_flight(Arc.STREAM,muzzle,p,clampf(travel,.05,1.26),power,0.,i,null,not auto_fire)
 
 func send_flight(kind,a,b,duration,power,radius,owner,follow=null,manual=false):
 	var f=Arc.new(kind,a,b,duration,power,radius,owner,follow,manual)
@@ -842,7 +927,7 @@ func first_contact(f):
 	var nearest=INF
 	for e in bugs:
 		if not can_hit(e,f.manual):continue
-		var padding=.19 if f.kind==Arc.STREAM else .29
+		var padding=.19 if f.kind==Arc.STREAM else (.95 if f.kind==Arc.BURST else .29)
 		var hit=crosses(f,e.last_position,e.position,e.radius+padding)
 		if not hit:
 			for seg in e.segments:
@@ -857,6 +942,61 @@ func first_contact(f):
 				result=e
 	return result
 
+# A proximity burst becomes a short-lived, expanding shell. The central target
+# takes the direct hit only. Each other pest can be struck once per shell.
+func start_burst(f,target):
+	f.burst_age=0.
+	f.burst_hits={}
+	if target:
+		f.position=Geometry3D.get_closest_point_to_segment(target.position,f.previous,f.position)
+		f.burst_hits[target.get_instance_id()]=true
+		hurt(target,f.power,f.owner,f.manual)
+	fx.fragment_cloud(f.position,f.r,Arc.BURST_TIME,f.manual)
+	expand_burst(f,0.)
+
+func expand_burst(f,dt):
+	f.burst_age+=dt
+	var u=minf(1.,f.burst_age/Arc.BURST_TIME)
+	var radius=f.r*(.1+.9*u*(2.-u))
+	for e in bugs:
+		if not can_hit(e,f.manual) or f.burst_hits.has(e.get_instance_id()):continue
+		var d=blast_distance(e,f.position)
+		if d>radius:continue
+		f.burst_hits[e.get_instance_id()]=true
+		hurt(e,f.power*lerpf(.76,.32,d/f.r),f.owner,f.manual)
+	if f.manual:
+		clear_spines(f.position,radius)
+		if f.burst_hits.size()>=2 and (burst_timer<=0. or f.burst_hits.size()>=burst_count):
+			burst_count=f.burst_hits.size()
+			burst_timer=.36
+	f.dead=u>=1.
+
+func guide_missile(f):
+	if can_hit(f.follow,f.manual):
+		f.b=f.follow.position
+		return
+	# Restart the curve at the current point so a new lock cannot teleport a missile.
+	var next=null if f.redirected or f.manual else missile_target(f.position,false,Tower.SEEKER_REACQUIRE)
+	if not next:
+		fx.impact(f.position,f.color,.56)
+		f.deactivate()
+		return
+	f.redirected=true
+	f.follow=next
+	f.a=f.position
+	f.b=next.position
+	f.t=0.
+	f.duration=maxf(.08,f.a.distance_to(f.b)/Tower.SPEED[f.owner])
+	f.curve*=.4
+
+func missile_impact(f,target):
+	if target:hurt(target,f.power,f.owner,f.manual)
+	for e in bugs:
+		if e==target or not can_hit(e,f.manual):continue
+		var d=blast_distance(e,f.position)
+		if d<f.r:hurt(e,f.power*Tower.SEEKER_SPLASH*(1.-d/f.r),f.owner,f.manual)
+	fx.burst(f.position,f.color,f.r*.81)
+
 func move_flights(dt):
 	# Advance incoming thorns alongside the player's effects. Resolve interceptions
 	# before the base damage step, regardless of the order of the objects.
@@ -867,11 +1007,14 @@ func move_flights(dt):
 		if f.kind in [Arc.SPINE,Arc.GUIDED]:f.advance(dt)
 	for f in flights:
 		if f.kind in [Arc.SPINE,Arc.GUIDED] or f.dead:continue
-		if f.kind==Arc.SEEKER or f.kind==Arc.HEX:
-			if f.kind==Arc.HEX:
-				if not hex_target_valid(f):f.follow=null
-			elif not can_hit(f.follow,f.manual):
-				f.follow=closest(f.b)
+		if f.burst_age>=0.:
+			expand_burst(f,dt)
+			continue
+		if f.kind==Arc.SEEKER:
+			guide_missile(f)
+			if f.dead:continue
+		elif f.kind==Arc.HEX:
+			if not hex_target_valid(f):f.follow=null
 			if is_instance_valid(f.follow):f.b=f.b.move_toward(f.follow.position,dt*22.)
 		f.advance(dt)
 		if f.t<0:continue
@@ -889,15 +1032,13 @@ func move_flights(dt):
 		if f.dead or target or at_ground or f.t>=f.duration:
 			f.dead=true
 			match f.kind:
-				Arc.STREAM,Arc.BURST:
+				Arc.SEEKER:
+					missile_impact(f,target)
+				Arc.BURST:
+					start_burst(f,target)
+				Arc.STREAM:
 					fx.impact(f.position,f.color,.71 if target else .42)
 					if target:hurt(target,f.power,f.owner,f.manual)
-					if f.kind==Arc.BURST:
-						fx.emit("ring",f.position,f.color,Vector3.ONE*.39,.2,4.,.49)
-						for e in bugs:
-							if e!=target and can_hit(e,f.manual) and e.position.distance_to(f.position)<f.r:
-								hurt(e,f.power*.42,f.owner,f.manual)
-						if f.manual:clear_spines(f.position,f.r)
 				Arc.HEX:
 					if hex_target_valid(f) and f.follow.position.distance_to(f.position)<f.follow.radius+1.:
 						hurt(f.follow,f.power,-1,false,f.hostile)
@@ -929,13 +1070,17 @@ func clear_spines(p,r):
 	for spike in spines:
 		if not spike.dead and spike.position.distance_to(p)<=r:intercept(spike)
 
+func blast_distance(e,p):
+	var d=e.position.distance_to(p)-e.radius
+	for seg in e.segments:d=minf(d,p.distance_to(seg.global_position)-seg.scale.x*Pest.BODY_SCALE)
+	return maxf(d,0.)
+
 func blast(p,r,power,owner,manual):
 	if manual:clear_spines(p,r)
 	for e in bugs:
 		if not can_hit(e,manual):continue
-		var d=maxf(0.,e.position.distance_to(p)-e.radius)
-		for seg in e.segments:d=minf(d,p.distance_to(seg.global_position)-seg.scale.x*Pest.BODY_SCALE)
-		if d<=r: hurt(e,power*(1.-.58*maxf(d,0.)/r),owner,manual)
+		var d=blast_distance(e,p)
+		if d<=r: hurt(e,power*(1.-.58*d/r),owner,manual)
 	fx.burst(p,FX.FIRE,r*.81)
 	if r>4 or owner<0:
 		shake=maxf(shake,minf(r*.0014,.022))

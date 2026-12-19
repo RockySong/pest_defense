@@ -138,7 +138,8 @@ func title():
 		slab(x,388,117,44,c if on else (Color("314755") if r.has_point(pointer) else GLASS),7.)
 		txt(str(i+1),x+20,416,16,INK if on else DIM,digits,1)
 		txt(game.LEVELS[i],x+66,417,19,INK if on else PALE,heavy,1)
-	txt(["单发热量、过热时长减半    /    散热降至 70%","标准散热与技能冷却    /    核心耐久 1800","核心耐久减半    /    900"][game.difficulty],96,462,17,PALE,normal,0,true)
+	var perk=["热量与过热时长减半","标准散热与技能冷却","低耐久核心"][game.difficulty]
+	txt("%s    /    核心耐久 %d"%[perk,game.CORE_HP[game.difficulty]],96,462,17,PALE,normal,0,true)
 	button(96,481,365,70,"开始防御","begin","ENTER   ›",true)
 	button(96,565,365,60,"作战手册","book","F1")
 	button(96,638,365,60,"更换地形","map","R")
@@ -176,14 +177,15 @@ func handbook():
 	txt("六波共 924 只害虫，含虫后召唤的增援。每波结束修复 200 点耐久。",121,260,21)
 	txt("鼠标移动瞄准，左键持续射击，按住右键放大。中键或 C 转向最近威胁。",121,300,21)
 	txt("按 1 – 4 或 Tab 瞬切炮塔。其余三塔由 AI 就近攻击，所有炮塔独立散热。",121,340,21)
-	txt("滚轮或 [  ] 调整射速。波间按空格提前开战。当前难度    "+game.LEVELS[game.difficulty],121,380,21)
+	txt("滚轮或 [  ] 调整射速。波间按空格提前开战。%s难度   /   核心耐久 %d"%[game.LEVELS[game.difficulty],game.CORE_HP[game.difficulty]],121,380,21)
 	for i in 4:
 		var x=120+347*i
 		slab(x,423,321,108,Color(.14,.23,.26,.54))
 		box(x,423,321,3,Color(Tower.HUES[i]))
 		hotkey(x+17,445,str(i+1),Color(Tower.HUES[i]))
 		txt(Tower.TITLE[i],x+60,466,21,PALE,heavy)
-		txt(["范围空爆   /   300 – 1200 RPM","重型爆破   /   48 RPM","自动追踪   /   360 RPM","持续速射   /   900 – 3000 RPM"][i],x+18,506,17,DIM)
+		txt(["近炸破片   /   300 – 1200 RPM","重型爆破   /   48 RPM","自动巡猎   /   360 RPM","预旋扫射   /   900 – 3000 RPM"][i],x+18,496,17,DIM)
+		txt(["短点射覆盖虫群，破片可拦刺","集中轰击高血量目标","自动追击空地快虫，左键可拦刺","右键预旋，松开左键收紧散布"][i],x+18,520,15,PALE)
 	txt("准星指向目标后施放技能",121,590,26,GOLD,heavy)
 	txt("新威胁",1008,217,27,GOLD,heavy)
 	txt("巨蚊突刺后蛇形撤离，巨蛾迷雾禁塔 5 秒。",1008,260,21)
@@ -199,7 +201,7 @@ func handbook():
 		hotkey(121,y-21,["Q","E","F"][i])
 		txt(game.SKILLS[i],170,y,21,PALE,heavy)
 		txt(descriptions[i],341,y,20,DIM)
-		txt("冷却  %s 秒"%String.num(game.cooldown_for(i),1),963,y,19,MINT)
+		txt("冷却  %s 秒"%String.num(game.cooldown_for(i),2),963,y,19,MINT)
 	button(1210,733,270,64,"返回","back","ESC",true)
 	txt("Esc  暂停        M  声音        F3  帧率        F11  全屏",121,809,18,DIM)
 
@@ -244,7 +246,12 @@ func battle():
 	txt("%06d"%game.score,1544,71,33,GOLD,digits,2)
 	txt("F1  手册     /     ESC  暂停",1542,98,15,DIM,normal,2)
 	compass()
-	tags()
+	var locks={}
+	if game.selected==2:
+		for f in game.flights:
+			if f.kind==game.Arc.SEEKER and is_instance_valid(f.follow) and not f.follow.dead:
+				locks[f.follow]=true
+	tags(locks)
 	reticle()
 	if game.intermission>0:
 		center_note("区域肃清    /    下一波  %d s    [ 空格跳过 ]"%ceili(game.intermission),148,22)
@@ -265,7 +272,7 @@ func battle():
 		txt("× %d"%game.chain,1522,184,42,GOLD,digits,2,true)
 		txt("连续击杀",1522,212,17,PALE,heavy,2,true)
 	status()
-	equipment()
+	equipment(locks.size())
 	skills()
 
 func center_note(s,y,fs):
@@ -290,7 +297,7 @@ func compass():
 		var x=800+(rad_to_deg(atan2(diff.x,-diff.z))-yaw)*6.5
 		if abs(x-800)<270:draw_circle(Vector2(x,80),3.5 if diff.length()<18 else 2.4,RED if diff.length()<18 else GOLD)
 
-func tags():
+func tags(locks):
 	var left=0
 	var right=0
 	var target=game.aim()[0]
@@ -309,6 +316,13 @@ func tags():
 		var col=VIOLET if ally else (RED if close else GOLD)
 		var y=local(game.camera.unproject_position(e.position+Vector3.UP*e.radius*1.15)).y-10
 		var x=pt.x
+		if locks.has(e) and pt.y>110 and pt.y<708:
+			var r=clampf(pt.y-y-6.,16.,52.)
+			for corner in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+				var q=pt+corner*r
+				var bracket=PackedVector2Array([q-Vector2(corner.x*9.,0),q,q-Vector2(0,corner.y*9.)])
+				draw_polyline(bracket,Color(INK,.7),4.,true)
+				draw_polyline(bracket,MINT,2.,true)
 		if e==target or ally or e.recent>0 or close or e.kind in [Pest.SPITTER,Pest.QUEEN,Pest.CATERPILLAR,Pest.MOSQUITO,Pest.MOTH,Pest.ANT,Pest.LOCUST]:
 			var w=83 if e==target else 49
 			var dy=clampf(y,103,706)
@@ -363,6 +377,18 @@ func reticle():
 	var t=game.towers[game.selected]
 	var col=RED if t.locked>0 or t.disabled>0 else PALE
 	var w=13+game.recoil*590.
+	if t.idx==3:
+		w+=t.spread*t.spread*(28. if game.zoom else 17.)
+		if t.spin>0:
+			draw_arc(p,49.,-2.66,-.48,32,INK,5.,true)
+			draw_arc(p,49.,-2.66,-2.66+2.18*t.spin,32,MINT,3.,true)
+	elif t.idx==0:
+		for j in 4:
+			var a=PI*(.25+j*.5)
+			draw_arc(p,33.+game.recoil*820.,a-.25,a+.25,10,Color(INK,.8),4.,true)
+			draw_arc(p,33.+game.recoil*820.,a-.25,a+.25,10,GOLD,2.,true)
+		if game.burst_timer>0.:
+			txt("破片 ×%d"%game.burst_count,800,523,18,GOLD,heavy,1,true)
 	for i in 4:
 		var d=Vector2.RIGHT.rotated(i*PI*.5)
 		line(p+d*(w-1),p+d*(w+15),Color(INK,.79),5)
@@ -386,13 +412,28 @@ func status():
 	for i in 17:
 		bar(56+i*15.5,835,13,12,game.hp/game.max_hp*17.-i,c)
 	
-func equipment():
+func equipment(lock_count):
 	var t=game.towers[game.selected]
 	var tint=Color(Tower.HUES[game.selected])
-	slab(659,714,282,44,GLASS)
-	txt("%d"%t.rate,774,745,26,tint,digits,2)
-	txt("RPM",783,744,15,DIM,digits)
-	txt("滚轮调速" if Tower.STEP[t.idx]>0 else "固定射速",917,743,16,PALE,normal,2)
+	slab(627,709,346,48,GLASS)
+	var rpm=t.rate
+	var label=["近炸破片","重型爆破","自动巡猎","右键预旋"][t.idx]
+	if t.disabled>0.:label="迷雾禁用"
+	elif t.locked>0.:label="过热冷却"
+	elif t.idx==3 and t.spin>0.:
+		rpm=roundi(t.firing_rate())
+		if game.firing:label="持续扫射" if t.spin>=1. else "加速中"
+		elif game.zoom:label="预旋就绪" if t.spin>=1. else "预旋中"
+		else:label="减速中"
+	txt(label,647,740,18,GOLD if t.idx==0 else PALE,heavy)
+	txt("%d"%rpm,817,741,26,tint,digits,2)
+	txt("RPM",825,740,15,DIM,digits)
+	var hint="滚轮调速" if Tower.STEP[t.idx]>0 else "固定射速"
+	if t.idx==2:
+		hint="锁定  %02d"%lock_count
+		if lock_count==0 and t.locked<=0. and t.disabled<=0.:hint="搜索中"
+	txt(hint,957,739,16,DIM,heavy,2)
+	if t.idx==3:bar(641,750,318,3,t.spin,MINT)
 	for i in 4:
 		var x=364+i*208
 		var on=game.selected==i
@@ -404,7 +445,8 @@ func equipment():
 		if a.disabled>0.:
 			txt("禁用",x+56,805,17,RED,heavy)
 			txt("%.1fs"%a.disabled,x+181,805,18,RED,digits,2)
-		else:txt("手动" if on else "AI  自卫",x+56,805,16,col if on else DIM,heavy)
+		elif on:txt("自动开火" if i==2 else "手动",x+56,805,16,col,heavy)
+		else:txt("AI  自卫",x+56,805,16,DIM,heavy)
 		if a.disabled>0.:box(x,770,199,4,RED)
 		elif a.locked>0:
 			txt("%.1fs"%a.locked,x+181,805,17,RED,digits,2)

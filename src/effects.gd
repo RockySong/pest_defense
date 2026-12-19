@@ -51,6 +51,19 @@ void fragment(){
 	sparks=g.mesh()
 	sparks.surface_set_material(0,mat)
 	shapes["sparks"]=sparks
+	# One mesh per expanding cloud, with crossed streaks visible from all angles.
+	for j in 94:
+		var y=1.-(2.*j+1.)/94.
+		var radial=sqrt(1.-y*y)
+		var a=j*2.39996323
+		var dir=Vector3(cos(a)*radial,y,sin(a)*radial)
+		var basis=F.along(dir)
+		var tip=dir*(.82+.18*cos(j*3.7))
+		var tail=tip*(.68+.18*sin(j*1.9))
+		for edge in [basis.x,basis.z]:
+			g.tri(tip+edge*.004,tip-edge*.004,tail,Color.WHITE)
+	shapes["fragments"]=g.mesh()
+	shapes["fragments"].surface_set_material(0,mat)
 	var vapor=QuadMesh.new()
 	var haze=ShaderMaterial.new()
 	haze.shader=Shader.new()
@@ -140,6 +153,13 @@ func beam(a,b,c,w=.027,duration=.09,power=1.):
 func impact(p,c,sz=1.):
 	emit("sparks",p,c,Vector3.ONE*sz*.11,.255,7.2,.99,Vector3.UP*.46,Basis(Vector3.UP,randf()*TAU))
 	emit("orb",p,c,Vector3.ONE*sz*.18,.12,1.45,.92)
+
+func fragment_cloud(p,r,life,manual):
+	var glow=1. if manual else .48
+	var angle=fposmod(p.x*1.7+p.y*2.6+p.z,TAU)
+	emit("fragments",p,Color("ffae27"),Vector3.ONE*r*.1,life,9.,glow,Vector3.ZERO,Basis(Vector3.UP,angle))
+	emit("orb",p,Color("ffdc7c"),Vector3.ONE*.14,.105,1.5,glow)
+	emit("sparks",p,Color("ff812b"),Vector3.ONE*.21,.31,6.,glow,Vector3.DOWN*1.6)
 
 func burst(p,c,sz):
 	impact(p,Color("ffe087") if c==FIRE else c,sz*1.31)

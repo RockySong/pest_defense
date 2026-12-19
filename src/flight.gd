@@ -3,8 +3,9 @@ extends RefCounted
 const Forge=preload("res://src/forge.gd")
 enum { BURST, HEAVY, SEEKER, ACID, SKY, CLUSTER, STREAM, SPINE, HEX, MIST, VENOM, GUIDED }
 const SIZE=[.042,.105,.059,.143,.27,.104,.034,.08,.069,.11,.105,.107]
-const COLOR=["50f6ff","ffad41","89ffe6","9aff37","ffcf57","ff8925","ff7253","ff5574","e16bff","86d9fa","83461e","ec57ff"]
-const FALL=[5.6,6.3,6.4,4.3,5.2,5.8,5.4,4.6,5.1,.7,3.64,1.74]
+const COLOR=["ffbe43","ffad41","89ffe6","9aff37","ffcf57","ff8925","ff3922","ff5574","e16bff","86d9fa","83461e","ec57ff"]
+const FALL=[5.6,6.3,6.4,4.3,5.2,5.8,4.6,4.6,5.1,.7,3.64,1.74]
+const BURST_TIME=.16
 static var spike_mesh
 static var venom_mesh
 static var guided_mesh
@@ -21,6 +22,7 @@ var power
 var r
 var owner
 var follow
+var redirected=false
 var manual
 var dead=false
 var curve=0.
@@ -29,6 +31,8 @@ var model
 var color
 var last_trail
 var trail_timer=0.
+var burst_age=-1.
+var burst_hits
 
 func _init(type,start,end,seconds,strength,area,source,lock,is_player):
 	kind=type
@@ -117,7 +121,9 @@ func draw_trail(fx):
 			model.basis=Forge.along(position-previous)*Basis(Vector3.UP,t*6.)
 	if trail_timer<=0 or dead or t>=duration:
 		var fast=kind==BURST or kind==STREAM
-		fx.beam(last_trail,position,color,w*(1. if manual or owner<0 else .68),.072 if fast else .14,.82)
+		if kind==SEEKER:
+			fx.beam(last_trail,position,Color("24d8b5"),w*1.38,.23,.36)
+		fx.beam(last_trail,position,color,w*(1. if manual or owner<0 or kind==SEEKER else .68),.072 if fast else .14,.82)
 		if not dead and kind!=VENOM:fx.emit("orb",position,color,Vector3.ONE*w*(2.24 if fast else 1.73),.044)
 		last_trail=position
 		trail_timer=.02 if fast else .028

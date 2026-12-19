@@ -2,12 +2,20 @@ extends Node3D
 const F=preload("res://src/forge.gd")
 const TITLE=["35 mm  AHEAD","88 mm  加农炮","微型速射导弹","14.5 mm  加特林"]
 const MODEL=["AHEAD 机炮塔","加农炮塔","微型速射导弹塔","加特林机枪塔"]
-const RATES=[750,48,360,1800]
+const RATES=[600,48,360,1800]
 const LOW=[300,48,360,900]
 const HIGH=[1200,48,360,3000]
 const STEP=[150,0,0,300]
-const FORCE=[26.,316.,64.,13.]
-const HEAT=[.046,.28,.105,.019]
+const FORCE=[30.,316.,64.,13.]
+const HEAT=[.073,.28,.105,.0135]
+const SPEED=[56.,45.,52.,108.]
+const SEEKER_DAMAGE=84.
+const SEEKER_RADIUS=1.2
+const SEEKER_SPLASH=.2
+const SEEKER_REACQUIRE=16.
+const BURST_RADIUS=5.4
+const SPINUP=.46
+const MAX_SPREAD=.036
 # Base heat dissipation per second, its global +15% balance factor,
 # and the easy-difficulty multiplier (70% of the original easy rate).
 const COOLING=.226
@@ -25,6 +33,7 @@ var cool_factor=1.
 var disabled=0.
 var kick=0.
 var spin=0.
+var spread=0.
 var shots=0
 var kills=0
 var tracking
@@ -152,24 +161,46 @@ func cycle(dt):
 	hull.rotation.x=kick*.022
 	for light in flashes:
 		light.light_energy=move_toward(light.light_energy,0,dt*30.)
-	spin=move_toward(spin,0,dt*14.)
-	for rotor in rotors: rotor.rotate_object_local(Vector3.BACK,spin*dt)
+
+# Zoom keeps the motor running without firing. Short pauses settle the barrels
+# faster than the motor coasts down, so controlled bursts stay accurate.
+func drive(dt,trigger,pre_spin):
+	var ready=locked<=0. and disabled<=0.
+	var running=ready and (trigger or pre_spin)
+	spin=move_toward(spin,1. if running else 0.,dt/(SPINUP if running else .78))
+	var firing=ready and trigger
+	spread=move_toward(spread,1. if firing else 0.,dt/(1.8 if firing else .36))
+	for rotor in rotors:rotor.rotate_object_local(Vector3.BACK,spin*dt*rate*.009)
+
+func firing_rate():
+	if idx!=3:return float(rate)
+	return lerpf(float(LOW[3]),float(rate),spin)
+
+func dispersion():
+	return .0015+MAX_SPREAD*spread*spread
+
+func spread_point(muzzle,point):
+	# Sample an even disk without consuming the wave generator's random sequence.
+	var aim=point-muzzle
+	if aim.length_squared()<.001:return point
+	var radius=aim.length()*dispersion()*sqrt(fposmod(shots*.754877666,1.))
+	var angle=shots*2.39996323
+	return point+F.along(aim)*Vector3(cos(angle)*radius,0,sin(angle)*radius)
 
 func change(step):
 	rate=clampi(rate+step*STEP[idx],LOW[idx],HIGH[idx])
 
 func discharge(auto_fire):
-	delay+=60./rate
+	delay+=60./firing_rate()
 	heat=minf(1,heat+HEAT[idx]*heat_factor)
 	if heat>=.999: locked=2.25*heat_factor
-	kick=[.46,1.,.5,.26][idx]
-	spin=18.
+	kick=[.67,1.,.5,.19][idx]
 	side=-side
 	flashes[0 if side<0 else 1].light_energy=2.25 if not auto_fire else .64
 	shots+=1
 	if auto_fire:
 		sequence+=1
-		if sequence>=[7,1,4,15][idx]:
-			auto_rest=[.83,1.98,.91,.8][idx]
+		if sequence>=[5,1,4,32][idx]:
+			auto_rest=[.96,1.98,.91,1.42][idx]
 			sequence=0
 	return hull.global_transform * Vector3((.67 if idx!=2 else .73)*side,-.65,-3.81 if idx!=2 else -3.14)

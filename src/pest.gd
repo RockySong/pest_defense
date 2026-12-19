@@ -23,7 +23,7 @@ enum MosquitoMove { WEAVE, DASH, BITE, ESCAPE }
 enum { HORNET, BEETLE, RAT, SPITTER, MITE, QUEEN, CATERPILLAR, MOSQUITO, MOTH, ANT, LOCUST }
 const NAMES = ["裂颚黄蜂","重甲锹虫","棘背巨鼠","蚀液毒蝇","疾行蛛","渊甲虫后","巨型刺毛虫","赤腹母蚊","幻尘巨蛾","熔腹自爆蚁","变异蝗虫"]
 const HEALTH = [128.,485.,194.,205.,93.,5700.,320.,149.,540.,81.,145.]
-const SPEED = [4.7,1.68,3.65,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,4.1*ANT_SPEED_FACTOR,4.13]
+const SPEED = [4.7,1.68,3.65,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,6.023*ANT_SPEED_FACTOR,4.13]
 const DAMAGE = [24.,58.,29.,38.,19.,84.,34.,31.,0.,62.,19.]
 const SIZE = [.69,1.34,.87,.88,.73,2.35,1.11,1.03,1.78,.97,1.13]
 const RADII = [.79,1.75,.99,1.09,.79,3.18,1.23,1.13,3.12,.95,1.18]

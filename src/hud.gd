@@ -173,7 +173,7 @@ func stages():
 		box(x,y,4,129,col)
 		txt("%02d"%(i+1),x+26,y+74,43,col,digits)
 		txt(game.WAVE_NAMES[i],x+113,y+57,28,PALE if open else DIM,heavy)
-		txt("%d 只害虫"%game.WAVES[i],x+114,y+96,19,DIM)
+		txt("%d 个目标"%game.WAVES[i],x+114,y+96,19,DIM)
 		var state="已完成" if done else ("起点" if open else "未解锁")
 		if next:state="继续"
 		txt(state,x+378,y+96,18,col,heavy,2)
@@ -212,9 +212,9 @@ func handbook():
 	txt("FIELD MANUAL    /    07",1480,124,19,GOLD,digits,2)
 	box(120,163,1360,2,Color(DIM,.32))
 	txt("防线规则",122,217,27,GOLD,heavy)
-	txt("六波共 924 只害虫，含虫后召唤的增援。每波结束修复 200 点耐久。",121,260,21)
+	txt("六波共 924 个目标，小黑蚊每群算一个。每波结束修复 200 点耐久。",121,260,21)
 	txt("鼠标移动瞄准，左键持续射击，按住右键放大。中键或 C 转向最近威胁。",121,300,21)
-	txt("按 1 – 4 或 Tab 瞬切炮塔。其余三塔由 AI 就近攻击，所有炮塔独立散热。",121,340,21)
+	txt("按 1 – 4 或 Tab 瞬切炮塔。其余三塔由 AI 接管，所有炮塔独立散热。",121,340,21)
 	txt("滚轮或 [  ] 调整射速。波间按空格提前开战。%s难度   /   核心耐久 %d"%[game.LEVELS[game.difficulty],game.CORE_HP[game.difficulty]],121,380,21)
 	for i in 4:
 		var x=120+347*i
@@ -223,15 +223,16 @@ func handbook():
 		hotkey(x+17,445,str(i+1),Color(Tower.HUES[i]))
 		txt(Tower.TITLE[i],x+60,466,21,PALE,heavy)
 		txt(["近炸破片   /   300 – 1200 RPM","重型爆破   /   48 RPM","自动锁定   /   360 RPM","预旋扫射   /   900 – 3000 RPM"][i],x+18,496,17,DIM)
-		txt(["短点射覆盖虫群，破片可拦刺","集中轰击高血量目标","按住左键发射，自动追踪空地快虫","右键预旋，松开左键收紧散布"][i],x+18,520,15,PALE)
+		txt(["点射清群，每发最多拦一枚飞刺","AI 先打锹虫和巨蛾，再打刺毛虫","按住左键发射，自动追踪空地快虫","右键预旋，松开左键收紧散布"][i],x+18,520,15,PALE)
 	txt("准星指向目标后施放技能",121,590,26,GOLD,heavy)
 	txt("新威胁",1008,217,27,GOLD,heavy)
-	txt("巨蚊突刺后蛇形撤离，巨蛾迷雾禁塔 5 秒。",1008,260,21)
-	txt("自爆蚁蛇形滚动冲撞核心，蝗虫飞行喷毒、落地跳跃。",1008,300,21)
-	txt("虫后会召唤增援，制导毒刺会追踪当前塔。",1008,340,21)
-	txt("蛛网使射速减半 3 秒，巨鼠会持续啃咬核心。",1008,380,21)
+	txt("小黑蚊分散自爆，用机炮破片两次清除。",1008,255,20)
+	txt("自爆蚁被击杀后熔液飞溅，远处拦截更安全。",1008,287,20)
+	txt("杀人蜂、虫后的制导毒刺可以击落。",1008,319,20)
+	txt("毒蝎远射毒液，贴近后用尾刺重击核心。",1008,351,20)
+	txt("巨蛾禁塔 5 秒，蛛网使射速减半 3 秒。",1008,383,20)
 	var descriptions=[
-		"半径 %.2f 内的害虫倒戈 %d 秒。虫后免疫，仍可攻击「乱」目标。"%[game.CHARM_RADIUS,game.CHARM_DURATION],
+		"半径 %.2f，普通敌人 %d 秒，杀人蜂和毒蝎 %d 秒，虫后免疫。"%[game.CHARM_RADIUS,game.CHARM_DURATION,game.ELITE_CHARM_DURATION],
 		"爆心伤害 %d 点，距离爆心越远，伤害越低。"%game.SKY_DAMAGE,
 		"投下 19 枚炸弹，每枚最多造成 %d 点伤害，伤害可叠加。"%game.CLUSTER_DAMAGE]
 	for i in 3:
@@ -255,7 +256,7 @@ func result():
 		txt([str(game.wave)+" / 6",str(game.kills),str(game.manual_kills),str(game.score)][i],x,507,56,PALE,digits,1)
 	box(239,552,1122,1,Color(DIM,.32))
 	txt("%s        本地最高分    %06d           核心耐久    %d%%"%[game.LEVELS[game.difficulty],game.best,roundi(game.hp/game.max_hp*100.)],800,611,22,GOLD,heavy,1)
-	txt("用时  %02d:%02d        虫后召唤  %d        成功自爆的蚂蚁  %d 只"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated],800,652,18,DIM,normal,1)
+	txt("用时  %02d:%02d        虫后召唤  %d        自爆蚁引爆  %d        小黑蚊引爆  %d 群"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated,game.midges_detonated],800,652,18,DIM,normal,1)
 	button(468,693,321,68,"再战一次","begin","ENTER",true)
 	button(810,693,321,68,"返回主界面","menu","ESC")
 	if win:txt("进度保存失败" if game.save_failed else "第 06 关已完成    /    进度已保存",800,815,19,RED if game.save_failed else MINT,heavy,1)
@@ -275,7 +276,7 @@ func battle():
 	txt("虫潮",58,70,22,GOLD,heavy)
 	txt("%02d"%game.wave,122,73,37,PALE,digits)
 	txt("/ 06",175,70,21,DIM,digits)
-	var count=game.remaining+game.bugs.size()
+	var count=game.remaining_units()
 	txt("剩余 %d"%count,306,69,16,PALE,normal,2)
 	bar(59,91,241,5,1.-float(count)/game.WAVES[game.wave-1],GOLD)
 	txt("%s    /    %02d:%02d"%[game.LEVELS[game.difficulty],int(game.elapsed/60),int(game.elapsed)%60],40,143,17,PALE,heavy,0,true)
@@ -355,6 +356,7 @@ func tags(locks):
 		var dist=e.position.distance_to(game.camera.position)
 		var close=dist<16.
 		var ally=e.charmed>0
+		var elite=e.kind in [Pest.KILLER_BEE,Pest.SCORPION]
 		var col=VIOLET if ally else (RED if close else GOLD)
 		var y=local(game.camera.unproject_position(e.position+Vector3.UP*e.radius*1.15)).y-10
 		var x=pt.x
@@ -365,8 +367,13 @@ func tags(locks):
 				var bracket=PackedVector2Array([q-Vector2(corner.x*9.,0),q,q-Vector2(0,corner.y*9.)])
 				draw_polyline(bracket,Color(INK,.7),4.,true)
 				draw_polyline(bracket,MINT,2.,true)
-		if e==target or ally or e.recent>0 or close or e.kind in [Pest.SPITTER,Pest.QUEEN,Pest.CATERPILLAR,Pest.MOSQUITO,Pest.MOTH,Pest.ANT,Pest.LOCUST]:
-			var w=83 if e==target else 49
+		if e==target or elite or ally or e.recent>0 or close or e.kind in [Pest.SPITTER,Pest.QUEEN,Pest.CATERPILLAR,Pest.MOSQUITO,Pest.MOTH,Pest.ANT,Pest.LOCUST]:
+			var w=113 if elite else (83 if e==target else 49)
+			if e.kind==Pest.SCORPION:
+				for part in e.segments:
+					var top=part.global_position+Vector3.UP*.45
+					if not game.camera.is_position_behind(top):
+						y=minf(y,local(game.camera.unproject_position(top)).y-10.)
 			var dy=clampf(y,103,706)
 			box(x-w*.5-2,dy-2,w+4,8,Color(INK,.85))
 			bar(x-w*.5,dy,w,4,e.hp/e.max_hp,col)
@@ -375,8 +382,15 @@ func tags(locks):
 				line(Vector2(x,dy+18),Vector2(x+6,dy+12),col,3.)
 			if ally:
 				draw_circle(Vector2(x,dy-24),17,Color(INK,.93))
-				draw_arc(Vector2(x,dy-24),16.,-PI*.5,-PI*.5+TAU*minf(1.,e.charmed/game.CHARM_DURATION),36,VIOLET,2.4,true)
+				draw_arc(Vector2(x,dy-24),16.,-PI*.5,-PI*.5+TAU*minf(1.,e.charmed/game.charm_duration(e.kind)),36,VIOLET,2.4,true)
 				txt("乱",x,dy-17,20,VIOLET,heavy,1)
+			elif elite:
+				var title=Pest.NAMES[e.kind]
+				if e.kind==Pest.KILLER_BEE and e.charge>.01:title+=" · 制导"
+				if e.kind==Pest.SCORPION and e.charge>.01:title+=" · 尾刺" if e.position.distance_to(e.target)<2.5 else " · 蓄毒"
+				txt(title,x,dy-9,18,RED if e.charge>.01 else GOLD,heavy,1,true)
+			elif e.kind==Pest.MIDGE and close:
+				txt("小黑蚊",x,dy-9,15,RED,heavy,1,true)
 			elif e.gnawing:
 				txt("巨鼠啃咬核心",x,dy-10,17,RED,heavy,1,true)
 			elif e.kind==Pest.MITE and e.web_timer>4.4:
@@ -391,6 +405,8 @@ func tags(locks):
 				txt("自爆蚁",x,dy-10,16,RED,heavy,1,true)
 			elif e==target:
 				txt(Pest.NAMES[e.kind],x,dy-9,16,PALE,heavy,1,true)
+		elif e.kind==Pest.MIDGE:
+			draw_arc(pt,clampf(220./dist,6.,15.),.3,TAU-.3,16,Color("ff6788"),1.7,true)
 		else:
 			line(Vector2(x-5,y-4),Vector2(x,y),col)
 			line(Vector2(x,y),Vector2(x+5,y-4),col)
@@ -496,6 +512,8 @@ func equipment(lock_count):
 			txt("蛛网 ×½",x+56,805,16,MINT,heavy)
 			if a.locked<=0.:txt("%.1fs"%a.webbed,x+181,805,17,MINT,digits,2)
 		elif on:txt("手动",x+56,805,16,col,heavy)
+		elif i==1 and is_instance_valid(a.tracking) and a.locked<=0.:
+			txt("AI  "+Pest.NAMES[a.tracking.kind],x+56,805,16,col,heavy)
 		else:txt("AI  自卫",x+56,805,16,DIM,heavy)
 		if a.disabled>0.:box(x,770,199,4,RED)
 		elif a.locked>0:

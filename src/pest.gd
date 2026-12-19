@@ -20,18 +20,29 @@ const DASH_TIME=.49
 const BITE_TIME=.105
 const ESCAPE_TIME=1.58
 enum MosquitoMove { WEAVE, DASH, BITE, ESCAPE }
-enum { HORNET, BEETLE, RAT, SPITTER, MITE, QUEEN, CATERPILLAR, MOSQUITO, MOTH, ANT, LOCUST }
-const NAMES = ["裂颚黄蜂","重甲锹虫","棘背巨鼠","蚀液毒蝇","疾行蛛","渊甲虫后","巨型刺毛虫","赤腹母蚊","幻尘巨蛾","熔腹自爆蚁","变异蝗虫"]
-const HEALTH = [128.,485.,388.,205.,93.,5700.,320.,149.,540.,81.,145.]
-const SPEED = [4.7,1.68,7.3,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,6.023*ANT_SPEED_FACTOR,4.13]
-const DAMAGE = [24.,58.,29.,38.,19.,84.,34.,31.,0.,62.,19.]
-const SIZE = [.69,1.34,1.74,.88,.73,2.35,1.11,1.03,1.78,.97,1.13]
-const RADII = [.79,1.75,1.98,1.09,.79,3.18,1.23,1.13,3.12,.95,1.18]
+enum { HORNET, BEETLE, RAT, SPITTER, MITE, QUEEN, CATERPILLAR, MOSQUITO, MOTH, ANT, LOCUST, MIDGE, KILLER_BEE, SCORPION }
+const NAMES = ["裂颚黄蜂","重甲锹虫","棘背巨鼠","蚀液毒蝇","疾行蛛","渊甲虫后","巨型刺毛虫","赤腹母蚊","幻尘巨蛾","熔腹自爆蚁","变异蝗虫","小黑蚊","大型杀人蜂","剧毒蝎"]
+const BEETLE_HP=485.
+const HEALTH = [128.,BEETLE_HP,388.,205.,93.,5700.,320.,149.,540.,81.,145.,30.,BEETLE_HP*2.,820.]
+const SPEED = [4.7,1.68,7.3,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,6.023*ANT_SPEED_FACTOR,4.13,6.3,10.4,5.65]
+const DAMAGE = [24.,58.,29.,38.,19.,84.,34.,31.,0.,62.,19.,22.,56.,46.]
+const SIZE = [.69,1.34,1.74,.88,.73,2.35,1.11,1.03,1.78,.97,1.13,.44,1.66,1.31]
+const RADII = [.79,1.75,1.98,1.09,.79,3.18,1.23,1.13,3.12,.95,1.18,.49,2.02,1.98]
 const GNAW_PERIOD=.62
 const GNAW_DAMAGE=12.
 const WEB_RANGE=26.
-const LIFT = [0.,.91,.85,0.,.87,1.04,.89,0.,0.,.79,.77]
-const SCORE = [80,160,90,130,70,1200,155,115,200,95,120]
+const LIFT = [0.,.91,.85,0.,.87,1.04,.89,0.,0.,.79,.77,0.,0.,.89]
+const SCORE = [80,160,90,130,70,1200,155,115,200,95,120,40,420,360]
+
+# The group survives its first casualty. It holds no references to the pests.
+class MidgeGroup:
+	var alive:int
+	var detonated=false
+
+	func _init(size:int):
+		alive=size
+
+var midge_group:MidgeGroup
 static var library={}
 static var hit_material
 static var ally_material
@@ -83,8 +94,8 @@ var gold=Color("f9971f")
 
 func setup(t,strength=1.):
 	kind=t
-	flying=t in [HORNET,SPITTER,MOSQUITO,MOTH,LOCUST]
-	max_hp=HEALTH[t]*strength
+	flying=t in [HORNET,SPITTER,MOSQUITO,MOTH,LOCUST,MIDGE,KILLER_BEE]
+	max_hp=HEALTH[t]*(1. if t==MIDGE else strength)
 	hp=max_hp
 	radius=RADII[t]*BODY_SCALE
 	move_speed=SPEED[t]*randf_range(.88,1.15)
@@ -107,6 +118,14 @@ func setup(t,strength=1.):
 		head_glow.visible=false
 		undulate()
 	if t==RAT: tail=F.place(thorax,models[3],Vector3(0,.06,-1.15))
+	if t==SCORPION:
+		tail=F.place(thorax,models[3],Vector3(0,.12,-1.29))
+		for p in Colony.TAIL_PATH:
+			var hit=Node3D.new()
+			tail.add_child(hit)
+			hit.position=p
+			hit.scale=Vector3.ONE*.52
+			segments.append(hit)
 	if hit_material==null:
 		hit_material=overlay(Color(1,.59,.23,.57))
 		ally_material=overlay(Color(.53,.065,1,.48))
@@ -132,6 +151,9 @@ func craft():
 		MOTH: Colony.moth(g)
 		ANT: Colony.ant(g)
 		LOCUST: Colony.locust(g)
+		MIDGE: Colony.midge(g)
+		KILLER_BEE: Colony.killer_bee(g)
+		SCORPION: Colony.scorpion(g)
 	var meshes=[g.mesh()]
 	for side in [-1,1]:
 		build_legs(g,side)
@@ -146,6 +168,9 @@ func craft():
 			var q=Vector3(.42*sin(i*.56),-.55*sin(i*.34),-.24*(i+1))
 			g.tube(p,q,.105-i*.007,.097-i*.007,Color("b16867"),4)
 			p=q
+		meshes.append(g.mesh())
+	if kind==SCORPION:
+		Colony.scorpion_tail(g)
 		meshes.append(g.mesh())
 	if kind==CATERPILLAR:
 		for i in 2:
@@ -200,7 +225,7 @@ func build_wing(g,s):
 	if kind==LOCUST:
 		Colony.locust_wing(g,s)
 		return
-	if kind==MOSQUITO:
+	if kind in [MOSQUITO,MIDGE]:
 		var v=[Vector3.ZERO,Vector3(1.62*s,.32,.13),Vector3(s*3.05,.4,-.33),Vector3(s*3.23,.37,-.61),Vector3(s*2.94,.32,-.83),Vector3(s*1.82,.18,-.84),Vector3(s*.65,0,-.48)]
 		var mid=Vector3(1.56*s,.23,-.31)
 		for j in v.size():
@@ -287,7 +312,7 @@ func build_legs(g,s):
 	if kind in [MOTH,ANT,LOCUST]:
 		Colony.legs(g,s,kind==MOTH,kind==LOCUST)
 		return
-	if kind==MOSQUITO:
+	if kind in [MOSQUITO,MIDGE]:
 		for j in 3:
 			var knee=Vector3(s*(1.28+.32*sin(j*2.)),.18-j*.24,1.4-1.35*j)
 			var foot=Vector3(s*(1.7-.21*j),-1.56+.15*j,1.45-1.91*j)
@@ -305,7 +330,7 @@ func build_legs(g,s):
 			g.tube(a,a+Vector3(s*.53,-.29,.19),.19,.123,shell,4)
 			g.tube(a+Vector3(s*.53,-.29,.19),a+Vector3(s*.46,-.62,.38),.13,.018,bone,4)
 		return
-	var n=4 if kind==MITE else (2 if kind==RAT else 3)
+	var n=4 if kind in [MITE,SCORPION] else (2 if kind==RAT else 3)
 	for i in n:
 		var f=i/float(n-1)-.5
 		var a=Vector3(s*.31,-.14,f*.99)
@@ -342,6 +367,10 @@ func animate(dt,showcase=false):
 		claws[j].rotation.y=cos(t)*s*.13
 		if flying: wings[j].rotation.z=s*(.36+sin(t*3.93)*.63)
 	if tail: tail.rotation.y=sin(t*.56)*.26
+	if kind==SCORPION:
+		tail.rotation.y=.14*sin(clock*4.)*(1.-charge)
+		tail.rotation.x=.06*cos(clock*5.)+charge*.96
+		for j in 2:claws[j].rotation.y=(j*2-1)*(.1*sin(t)-charge*.19)
 	thorax.position.y=.068*sin(t*2.) if not flying else .084*sin(t*.9)
 	thorax.rotation.z=.044*cos(t)
 	pulse=maxf(0,pulse-dt)
@@ -363,7 +392,7 @@ func animate(dt,showcase=false):
 		thorax.rotation.x=roll
 		thorax.rotation.z=.044*cos(t)+sway
 		thorax.scale.z=1.+.061*sin(clock*18.)
-	if kind==MOSQUITO:
+	if kind in [MOSQUITO,MIDGE,KILLER_BEE]:
 		thorax.rotation.z+=sway
 		for j in 2:
 			wings[j].rotation.z=(2*j-1)*(.29+.72*sin(clock*51.6+phase))

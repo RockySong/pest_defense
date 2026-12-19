@@ -24,18 +24,22 @@ var opening_checkpoint={}
 var max_hp=CORE_HP[1]
 var summoned=0
 var detonated=0
+var midges_detonated=0
+var special_groups=[]
+var reserved=0
 const WAVE_NAMES=["初袭","地下奔流","毒雾来袭","甲壳洪流","天幕失守","虫后降临"]
 const DRAWS=[
-	[0,0,4,4,2,2,7,9,9],
-	[4,4,4,2,2,0,0,1,6,7,9,10],
-	[0,0,2,3,3,4,1,6,7,8,10,9],
-	[1,1,6,2,4,0,3,6,8,9,9,10],
-	[0,0,7,7,3,3,1,4,2,8,10,9,10],
-	[1,2,6,3,7,4,4,0,8,10,9,9]]
+	[0,0,4,4,2,2,7,9,9,9],
+	[4,4,4,2,2,0,0,1,6,7,9,10,9],
+	[0,0,2,3,3,4,1,6,7,8,10,9,9],
+	[1,1,6,2,4,0,3,6,8,9,9,10,9],
+	[0,0,7,7,3,3,1,4,2,8,10,9,10,9],
+	[1,2,6,3,7,4,4,0,8,10,9,9,9]]
 const COOLDOWNS=[8.8,17.92,14.56]
 const EASY_COOLDOWN=.750
 const CHARM_RADIUS=5.75
 const CHARM_DURATION=6.
+const ELITE_CHARM_DURATION=CHARM_DURATION*.5
 const SKY_DAMAGE=520.
 const CLUSTER_DAMAGE=88.
 const SPINE_VOLLEY=3
@@ -289,7 +293,7 @@ func save_wave():
 	progress.set_value(section,"checkpoint",{
 		"wave":wave,"map":map_id,"hp":hp,"score":score,"kills":kills,
 		"manual":manual_kills,"elapsed":elapsed,"summoned":summoned,
-		"detonated":detonated,"intercepted":intercepted
+		"detonated":detonated,"midges":midges_detonated,"intercepted":intercepted
 	})
 	save_failed=progress.save(PROGRESS_PATH)!=OK
 
@@ -313,6 +317,7 @@ func begin(first=1,saved={}):
 	score=saved.get("score",0)
 	summoned=saved.get("summoned",0)
 	detonated=saved.get("detonated",0)
+	midges_detonated=saved.get("midges",0)
 	intercepted=saved.get("intercepted",0)
 	max_hp=CORE_HP[difficulty]
 	hp=saved.get("hp",max_hp)
@@ -360,6 +365,13 @@ func cooldown_for(i):
 func start_wave():
 	wave+=1
 	remaining=WAVES[wave-1]
+	special_groups.clear()
+	reserved=0
+	plan_groups(Pest.MIDGE,2*ceili(wave*.5),.35)
+	plan_groups(Pest.ANT,1 if wave<=3 else 2,.87)
+	plan_groups(Pest.KILLER_BEE,wave-1,.55)
+	plan_groups(Pest.SCORPION,[0,1,1,1,2,2][wave-1],.74)
+	special_groups.sort_custom(func(a,b):return a.at<b.at)
 	spawn_t=.15
 	intermission=0.
 	banner="第 %02d 波    /    %s"%[wave,WAVE_NAMES[wave-1]]
@@ -626,6 +638,55 @@ func group_interval():
 	var density=DENSITY*WAVE_DENSITY[clampi(wave-1,0,WAVE_DENSITY.size()-1)]
 	return (randf_range(2.01,2.66)-wave*.025+maxi(0,wave-3)*.084)/density
 
+# Reserve the slots up front so queen summons and regular groups can't use them.
+func plan_groups(kind,count,offset):
+	for i in count:
+		var size=1
+		if kind==Pest.MIDGE:size=randi_range(5,8)
+		if kind==Pest.ANT:size=4 if wave<=3 else 6
+		var at=roundi(remaining*(.04+.86*(i+offset)/count))
+		var slots=1 if kind==Pest.MIDGE else size
+		special_groups.append({"at":at,"kind":kind,"size":size,"slots":slots})
+		reserved+=slots
+
+func spawn_special():
+	for i in special_groups.size():
+		var group=special_groups[i]
+		if WAVES[wave-1]-remaining<group.at and remaining>reserved:break
+		var k=group.kind
+		if k in [Pest.KILLER_BEE,Pest.SCORPION] and bugs.any(func(e):return not e.dead and e.kind==k):continue
+		var lane=randi_range(2,4)
+		if k==Pest.MIDGE:
+			var flock=Pest.MidgeGroup.new(group.size)
+			var center=valley.nests[lane]*.89
+			var side=center.cross(Vector3.UP).normalized()
+			for j in group.size:
+				var p=center+side*(j-(group.size-1)*.5)*3.9
+				var midge=spawn(k,lane,p+center.normalized()*randf_range(-3.,3.))
+				midge.midge_group=flock
+		elif k==Pest.ANT:
+			# A simultaneous rush across several lanes gives the faster ants
+			# a chance to get past concentrated fire without inflating their HP.
+			for j in group.size:spawn(k,(lane+j*3)%valley.nests.size())
+		else:
+			spawn(k,lane)
+		remaining-=group.slots
+		reserved-=group.slots
+		special_groups.remove_at(i)
+		return true
+	return false
+
+func remaining_units():
+	var n=remaining
+	var flocks={}
+	for e in bugs:
+		if e.dead:continue
+		if e.midge_group:
+			if flocks.has(e.midge_group):continue
+			flocks[e.midge_group]=true
+		n+=1
+	return n
+
 func direct_wave(dt):
 	if intermission>0:
 		intermission-=dt
@@ -635,7 +696,13 @@ func direct_wave(dt):
 	if remaining>0:
 		spawn_t-=dt
 		if spawn_t<=0:
-			var n=mini(remaining,randi_range(2,4)+(1 if wave>3 else 0))
+			if spawn_special():
+				spawn_t+=group_interval()
+				return
+			if remaining==reserved:
+				spawn_t=.2
+				return
+			var n=mini(remaining-reserved,randi_range(2,4)+(1 if wave>3 else 0))
 			var lane=randi_range(1,5)
 			if remaining==WAVES[wave-1]: lane=3
 			for j in n:
@@ -672,6 +739,10 @@ func spawn(k,lane,near_queen=null):
 	if k==Pest.RAT:
 		goal=Vector3(0,0,-7.72).rotated(Vector3.UP,roundf(goal.x*.7)*.215)
 	if k==Pest.ANT:goal=Vector3(randf_range(-1.,1.),0,-4.8)
+	if k==Pest.SCORPION:goal=Vector3(0,0,-8.14).rotated(Vector3.UP,roundf(goal.x*.58)*.215)
+	if k==Pest.KILLER_BEE:
+		goal=Vector3(randf_range(-15.,15.),0,randf_range(-34.,-26.))
+		e.stinger_timer=3.2
 	if k==Pest.MOTH:goal=Vector3(Tower.STATIONS.pick_random(),0,-Pest.MOTH_STANDOFF)
 	if k==Pest.LOCUST:e.air_time=randf_range(2.9,4.26)
 	if k==Pest.SPITTER: goal=p.lerp(goal,.71)
@@ -681,19 +752,27 @@ func spawn(k,lane,near_queen=null):
 	e.last_position=e.position
 	e.flight_center=e.position
 	if e.flying:goal.y=randf_range(4.1,7.8)
+	if k==Pest.MIDGE:goal=Pest.CORE_EDGE.rotated(Vector3.UP,randf_range(-.78,.78))
 	e.target=goal
 	e.rotation.y=atan2(goal.x-p.x,goal.z-p.z)
 	bugs.append(e)
 	fx.impact(e.position,FX.FIRE,1.24)
 	return e
 
-func closest(pos):
+func closest(pos,heavy=false):
+	var best_rank=3
 	var best_d=INF
 	var result=null
 	for e in bugs:
 		if e.dead or e.charmed>0:continue
+		var rank=2
+		if heavy:
+			match e.kind:
+				Pest.BEETLE,Pest.MOTH:rank=0
+				Pest.CATERPILLAR:rank=1
 		var d=pos.distance_squared_to(e.position)
-		if d<best_d:
+		if rank<best_rank or (rank==best_rank and d<best_d):
+			best_rank=rank
 			best_d=d
 			result=e
 	return result
@@ -713,6 +792,9 @@ func invasion(e,dt):
 	e.last_position=e.position
 	e.animate(dt)
 	e.cooldown-=dt
+	if e.kind==Pest.MIDGE:
+		Swarm.midge(self,e,dt)
+		return
 	if e.kind==Pest.RAT:
 		e.gnawing=false
 		e.thorax.position.z=0.
@@ -726,11 +808,14 @@ func invasion(e,dt):
 		if e.kind==Pest.MOSQUITO:e.resume_weave()
 		if not e.flying:e.position.y=valley.height(e.position.x,e.position.z)+e.footing()
 		return
-	# While any charmed pest is on the field, every other pest temporarily drops its
-	# own attack on the core and hunts the nearest charmed pest with the same HEX bolt.
+	# Midges bypass this diversion. Other pests switch to the nearest charmed foe.
 	var tempted=closest_charmed(e.position)
 	if tempted:
+		if e.kind in [Pest.KILLER_BEE,Pest.SCORPION]:e.charge=0.
 		Swarm.hex_fight(self,e,tempted,dt,true)
+		return
+	if e.kind==Pest.KILLER_BEE:
+		Swarm.killer_bee(self,e,dt)
 		return
 	if e.kind==Pest.LOCUST:
 		Swarm.locust(self,e,dt)
@@ -766,6 +851,9 @@ func invasion(e,dt):
 		Swarm.moth(self,e,d)
 		return
 	if e.kind==Pest.MITE and e.web_timer<=0.:Swarm.throw_web(self,e)
+	if e.kind==Pest.SCORPION:
+		Swarm.scorpion(self,e,d,dt)
+		return
 	if e.kind==Pest.RAT and d<.65:
 		Swarm.gnaw(self,e,dt)
 		return
@@ -861,6 +949,8 @@ func missile_target(origin,prioritize,reach=INF):
 		if prioritize:
 			match e.kind:
 				Pest.ANT:cost-=14.
+				Pest.MIDGE:cost-=5.
+				Pest.KILLER_BEE:cost-=7.
 				Pest.MOSQUITO:cost-=18. if e.mosquito_move==Pest.MosquitoMove.DASH else 9.
 				Pest.LOCUST:cost-=12. if e.jump_phase>0. else 6.
 				Pest.MITE:cost-=8.
@@ -896,7 +986,7 @@ func operate(t,dt):
 	var target
 	var p
 	if auto_fire and t.disabled<=0.:
-		target=closest(t.origin)
+		target=closest(t.origin,t.idx==1)
 	t.tracking=target
 	var trigger=(target!=null and t.auto_rest<=0.) if auto_fire else (firing or fire_tap)
 	if t.idx==3:
@@ -911,7 +1001,7 @@ func operate(t,dt):
 	while t.delay<=0. and t.locked<=0. and (not auto_fire or t.auto_rest<=0):
 		if auto_fire:
 			if target.dead:
-				target=closest(t.origin)
+				target=closest(t.origin,t.idx==1)
 				if not target:return
 				p=target.position
 		else:
@@ -950,7 +1040,7 @@ func shoot(t,muzzle,p,target,auto_fire,dt,override=false):
 	if i==3 or target is Arc:travel=muzzle.distance_to(p)/Tower.SPEED[i]
 	match i:
 		0:send_flight(Arc.BURST,muzzle,p,clampf(travel,.09,1.5),power,Tower.BURST_RADIUS,i,null,not auto_fire)
-		1:send_flight(Arc.HEAVY,muzzle,p,clampf(travel,.16,1.78),power,5.62,i,null,not auto_fire)
+		1:send_flight(Arc.HEAVY,muzzle,p,clampf(travel,.16,1.78),power,Tower.HEAVY_RADIUS,i,null,not auto_fire)
 		2:
 			var missile=send_flight(Arc.SEEKER,muzzle,p,clampf(travel,.18,1.78),power if auto_fire else Tower.SEEKER_DAMAGE,Tower.SEEKER_RADIUS,i,target,override)
 			missile.player_launched=not auto_fire
@@ -993,7 +1083,7 @@ func first_contact(f):
 	var result=null
 	var nearest=INF
 	for e in bugs:
-		if not can_hit(e,f.manual):continue
+		if not can_hit(e,f.manual or f.kind==Arc.MOLTEN):continue
 		var padding=.19 if f.kind==Arc.STREAM else (.95 if f.kind==Arc.BURST else .29)
 		var hit=crosses(f,e.last_position,e.position,e.radius+padding)
 		if not hit:
@@ -1030,9 +1120,11 @@ func expand_burst(f,dt):
 		var d=blast_distance(e,f.position)
 		if d>radius:continue
 		f.burst_hits[e.get_instance_id()]=true
-		hurt(e,f.power*lerpf(.76,.32,d/f.r),f.owner,f.manual)
+		var scale_factor=lerpf(.76,.32,d/f.r)
+		if e.kind==Pest.MIDGE:scale_factor=maxf(scale_factor,.41)
+		hurt(e,f.power*scale_factor,f.owner,f.manual)
 	if f.manual:
-		clear_spines(f.position,radius)
+		clear_spines(f.position,radius,f)
 		if f.burst_hits.size()>=2 and (burst_timer<=0. or f.burst_hits.size()>=burst_count):
 			burst_count=f.burst_hits.size()
 			burst_timer=.36
@@ -1064,6 +1156,19 @@ func missile_impact(f,target):
 		if d<f.r:hurt(e,f.power*Tower.SEEKER_SPLASH*(1.-d/f.r),f.owner,f.player_launched)
 	fx.burst(f.position,f.color,f.r*.81)
 
+func molten_contact(f):
+	var p=f.position
+	var core=Vector2(p.x,p.z).length()<=5.78 and p.y<=1.7
+	var hit=first_contact(f)
+	if not core and not hit and f.t<f.duration and p.y>valley.height(p.x,p.z):return
+	f.deactivate()
+	fx.impact(p,f.color,1.52)
+	fx.emit("ring",p,f.color,Vector3.ONE*.55,.31,1.3,.86)
+	if core or (Vector2(p.x,p.z).length()<=5.6+f.r and p.y<=1.7+f.r):base_hit(f.power)
+	for e in bugs:
+		if not e.dead and (e==hit or blast_distance(e,p)<=f.r):
+			hurt(e,f.power,-1,false,true)
+
 func move_flights(dt):
 	# Advance incoming thorns alongside the player's effects. Resolve interceptions
 	# before the base damage step, regardless of the order of the objects.
@@ -1072,7 +1177,9 @@ func move_flights(dt):
 			var target=towers[selected].origin-Vector3(0,1.63,1.25)
 			f.b=f.b.move_toward(target,dt*18.)
 		if f.kind in [Arc.SPINE,Arc.GUIDED]:f.advance(dt)
-	for f in flights:
+	# A killed ant may create new droplets. Start those on the next tick.
+	for i in flights.size():
+		var f=flights[i]
 		if f.kind in [Arc.SPINE,Arc.GUIDED] or f.dead:continue
 		if f.burst_age>=0.:
 			expand_burst(f,dt)
@@ -1085,10 +1192,14 @@ func move_flights(dt):
 			if is_instance_valid(f.follow):f.b=f.b.move_toward(f.follow.position,dt*22.)
 		f.advance(dt)
 		if f.t<0:continue
+		if f.kind==Arc.MOLTEN:
+			molten_contact(f)
+			continue
 		if f.owner==-2:continue
 		if f.manual:
 			for spike in spines:
 				if not spike.dead and crosses(f,spike.previous,spike.position,spike.radius+.33):
+					if f.kind==Arc.BURST and spike.kind==Arc.SPINE:f.spine_hit=true
 					intercept(spike)
 					f.dead=true
 					break
@@ -1139,9 +1250,22 @@ func move_flights(dt):
 			if f.kind in [Arc.SPINE,Arc.GUIDED]:spines.erase(f)
 			flights.remove_at(i)
 
-func clear_spines(p,r):
+func clear_spines(p,r,burst=null):
+	# Only the dense center can stop a caterpillar spine. Direct contact and
+	# all frames of the expanding cloud share one interception per AHEAD shell.
+	var nearest=null
+	var limit=minf(r,Tower.BURST_SPINE_RADIUS)
 	for spike in spines:
-		if not spike.dead and spike.position.distance_to(p)<=r:intercept(spike)
+		if spike.dead:continue
+		var d=spike.position.distance_to(p)
+		if burst and spike.kind==Arc.SPINE:
+			if not burst.spine_hit and d<=limit:
+				nearest=spike
+				limit=d
+		elif d<=r:intercept(spike)
+	if nearest:
+		burst.spine_hit=true
+		intercept(nearest)
 
 func blast_distance(e,p):
 	var d=e.position.distance_to(p)-e.radius
@@ -1159,6 +1283,17 @@ func blast(p,r,power,owner,manual):
 		shake=maxf(shake,minf(r*.0014,.022))
 		sound("boom",-6. if r>10 else -13.,randf_range(.78,1.14))
 
+# Settle each flock once, after its last member leaves the field.
+func resolve_midge(e,exploded):
+	var flock=e.midge_group
+	if flock:
+		flock.alive-=1
+		if exploded:flock.detonated=true
+		if flock.alive>0:return false
+		exploded=flock.detonated
+	if exploded:midges_detonated+=1
+	return not exploded
+
 func hurt(e,power,owner,manual=true,allow_charmed=false):
 	if e.dead or (e.charmed>0 and not manual and not allow_charmed):return
 	e.hp-=power
@@ -1167,6 +1302,10 @@ func hurt(e,power,owner,manual=true,allow_charmed=false):
 	if manual: hit_time=.12
 	if e.hp<=0:
 		e.dead=true
+		if e.kind==Pest.MIDGE and not resolve_midge(e,false):
+			fx.burst(e.position,Color("ff2953"),e.radius*1.42)
+			sound("pop",-18.,randf_range(.83,1.4))
+			return
 		if owner>=0:towers[owner].kills+=1
 		last_source=owner
 		kills+=1
@@ -1179,6 +1318,9 @@ func hurt(e,power,owner,manual=true,allow_charmed=false):
 				chime_t=.09
 				sound("ping",-16.,1.+minf(.7,chain*.048))
 		score+=Pest.SCORE[e.kind]+(mini(chain,10)*5 if manual else 0)
+		if e.kind==Pest.ANT:
+			Swarm.ant_burst(self,e,true)
+			return
 		sound("pop",-13. if manual else -20.,randf_range(.83,1.4))
 		fx.scatter_shell(e.position,e.radius)
 		fx.burst(e.position,FX.LIME if e.kind==Pest.SPITTER else Color("ff5932"),e.radius*1.42)
@@ -1191,6 +1333,11 @@ func base_hit(amount):
 	if damage_time<=.04:sound("warn",-10.,.76)
 	shake=maxf(shake,.009)
 	damage_time=.43
+
+func charm_duration(kind):
+	if kind==Pest.QUEEN:return 0.
+	if kind in [Pest.KILLER_BEE,Pest.SCORPION]:return ELITE_CHARM_DURATION
+	return CHARM_DURATION
 
 func cast(i):
 	if cds[i]>0:
@@ -1207,19 +1354,26 @@ func cast(i):
 	match i:
 		0:
 			var n=0
+			var elites=0
 			for e in bugs:
-				if e.dead or e.kind==Pest.QUEEN:continue
+				if e.dead:continue
+				var duration=charm_duration(e.kind)
+				if duration<=0.:continue
 				if e.position.distance_to(p)<CHARM_RADIUS:
-					e.charmed=CHARM_DURATION
+					e.charmed=duration
 					e.cooldown=.1
-					e.recent=CHARM_DURATION
+					e.recent=duration
+					if duration==ELITE_CHARM_DURATION:elites+=1
 					n+=1
 			if n==0:
 				notice("范围内没有可魅惑的害虫",1.25)
 				return
 			fx.burst(p,FX.MAGIC,2.7)
 			fx.circle(ground,FX.MAGIC,CHARM_RADIUS,1.52)
-			notice("魅惑成功  × %d    /    持续 %d 秒"%[n,CHARM_DURATION])
+			var detail="持续 %d 秒"%CHARM_DURATION
+			if elites==n:detail="小首领 %d 秒"%ELITE_CHARM_DURATION
+			elif elites>0:detail="普通 %d 秒  ·  小首领 %d 秒"%[CHARM_DURATION,ELITE_CHARM_DURATION]
+			notice("魅惑成功  × %d    /    "%n+detail)
 			sound("charm",-7.)
 		1:
 			fx.circle(ground,FX.FIRE,14.,1.75)

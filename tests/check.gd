@@ -45,7 +45,7 @@ func run():
 		if i%200==0:await get_tree().process_frame
 	var result="WIN" if g.mode==g.WIN else ("LOST" if g.mode==g.LOST else "TIMEOUT")
 	print("----- balance run [",g.LEVELS[g.difficulty],"] ",result," -----")
-	print("wave=",g.wave,"/6  core=",snappedf(g.hp,1.),"/",g.max_hp,"  kills=",g.kills,"  detonated=",g.detonated,"  summoned=",g.summoned,"  seconds=",snappedf(g.elapsed,.1))
+	print("wave=",g.wave,"/6  core=",snappedf(g.hp,1.),"/",g.max_hp,"  kills=",g.kills,"  detonated=",g.detonated,"  midges=",g.midges_detonated,"  summoned=",g.summoned,"  seconds=",snappedf(g.elapsed,.1))
 	g.shutdown(0)
 
 # Simple tower-switching and skill rotation used only to keep the auto-player alive.

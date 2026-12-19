@@ -1,10 +1,71 @@
 extends RefCounted
-# Procedural meshes for the three additional species. Forward is local +Z.
+# Procedural pest meshes. Forward is local +Z.
 const DARK=Color("231935")
 const PLUM=Color("542759")
 const CREAM=Color("ffd99d")
 const FIRE=Color("ff5722")
 const JADE=Color("5a8536")
+const VENOM=Color("baff38")
+const CHITIN=Color("40306b")
+const TAIL_PATH=[Vector3.ZERO,Vector3(0,.3,-.71),Vector3(0,.86,-1.13),Vector3(0,1.63,-1.22),Vector3(0,2.29,-.85),Vector3(0,2.75,-.18),Vector3(0,2.82,.6),Vector3(0,2.53,1.34)]
+const STING=Vector3(0,1.75,1.95)
+
+static func midge(g):
+	g.egg(Vector3.ZERO,Vector3(.58,.61,.78),DARK)
+	g.egg(Vector3(0,.08,.76),Vector3(.52,.45,.54),Color("26192a"))
+	g.egg(Vector3(0,-.22,-1.03),Vector3(.55,.54,.92),Color("ff2857"),2)
+	for i in 3:
+		g.rod(Vector3(0,-.22,-.64-i*.4),Vector3(0,-.22,-.77-i*.4),.55-i*.031,DARK,4)
+	for s in [-1,1]:
+		g.egg(Vector3(.34*s,.14,1.04),Vector3(.24,.32,.21),Color("ff2055"),2)
+		g.tube(Vector3(.14*s,.26,1.),Vector3(.7*s,.91,1.5),.055,.01,CREAM,4)
+	g.tube(Vector3(0,-.06,1.09),Vector3(0,-.46,2.47),.13,.008,CREAM,4)
+
+static func killer_bee(g):
+	var amber=Color("ff9e17")
+	g.egg(Vector3.ZERO,Vector3(.86,.83,1.1),DARK,4,Basis.IDENTITY,14)
+	g.egg(Vector3(0,.05,.96),Vector3(.83,.69,.66),amber)
+	for j in 7:
+		var u=j/6.
+		var w=.46+.37*sin(PI*u)-.19*u
+		g.egg(Vector3(0,-.15-.7*u*u,-.91-j*.31),Vector3(w,w,.47),amber if j%2 else DARK,4)
+	g.tube(Vector3(0,-.85,-2.77),Vector3(0,-1.34,-3.96),.22,.004,Color("fc52ff"),2)
+	for s in [-1,1]:
+		for j in 4:
+			var p=Vector3(.48*s,.55-.09*j,.38-.34*j)
+			g.tube(p,p+Vector3(s*(.51+.09*j),.73,-.61),.25,.008,amber,4)
+		g.egg(Vector3(.52*s,.11,1.32),Vector3(.34,.47,.26),DARK,4,Basis(Vector3.BACK,.34*s))
+		g.egg(Vector3(.54*s,.14,1.47),Vector3(.24,.35,.17),Color("ff296e"),2,Basis(Vector3.BACK,.34*s))
+		g.tube(Vector3(.17*s,.4,1.39),Vector3(.75*s,1.07,1.74),.088,.016,DARK,4)
+		g.tube(Vector3(.46*s,-.27,1.19),Vector3(.57*s,-.68,1.83),.24,.15,DARK,4)
+		g.tube(Vector3(.57*s,-.68,1.83),Vector3(.05*s,-.49,2.18),.16,.0,CREAM,4)
+
+static func scorpion(g):
+	g.egg(Vector3.ZERO,Vector3(1.03,.6,1.44),DARK)
+	for i in 6:
+		var w=.91-.058*i
+		g.egg(Vector3(0,.13,.58-.38*i),Vector3(w,.5,.47),CHITIN if i%2 else Color("624694"))
+		g.egg(Vector3(0,.61,.56-.38*i),Vector3(.19,.06,.11),VENOM,2)
+	for s in [-1,1]:
+		for i in 3:
+			g.egg(Vector3((.21+.17*i)*s,.32,1.17-.1*i),Vector3.ONE*.128,VENOM,2)
+		g.tube(Vector3(.42*s,0,.59),Vector3(1.45*s,.12,1.27),.25,.17,CHITIN,4)
+		g.egg(Vector3(1.48*s,.13,1.67),Vector3(.53,.35,.7),CHITIN)
+		for j in [-1,1]:
+			var p=Vector3(s*(1.46+.39*j),.13,2.23)
+			g.tube(Vector3(1.48*s,.13,1.65),p,.28,.19,CHITIN,4)
+			g.tube(p,Vector3(s*(1.22+.075*j),.09,2.86),.2,.009,CREAM,4)
+
+static func scorpion_tail(g):
+	for i in range(1,TAIL_PATH.size()):
+		var a=TAIL_PATH[i-1]
+		var b=TAIL_PATH[i]
+		var r=.41-.022*i
+		g.tube(a,b,r,r*.77,CHITIN,4,9)
+		g.egg(b,Vector3.ONE*r*.89,DARK)
+		g.rod(a.lerp(b,.58),a.lerp(b,.66),r*.91,VENOM,2)
+	g.egg(TAIL_PATH.back(),Vector3(.37,.39,.48),VENOM,2)
+	g.tube(TAIL_PATH.back(),STING,.235,.006,CREAM,4)
 
 static func moth(g):
 	g.egg(Vector3.ZERO,Vector3(.68,.81,.91),PLUM,4,Basis.IDENTITY,14)

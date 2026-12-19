@@ -6,7 +6,7 @@ const RATES=[600,48,360,1800]
 const LOW=[300,48,360,900]
 const HIGH=[1200,48,360,3000]
 const STEP=[150,0,0,300]
-const FORCE=[30.,316.,64.,13.]
+const FORCE=[30.,290.,64.,13.]
 const HEAT=[.073,.28,.105,.0135]
 const SPEED=[56.,45.,52.,108.]
 const SEEKER_DAMAGE=84.
@@ -14,6 +14,8 @@ const SEEKER_RADIUS=1.2
 const SEEKER_SPLASH=.2
 const SEEKER_REACQUIRE=16.
 const BURST_RADIUS=5.4
+const BURST_SPINE_RADIUS=1.6
+const HEAVY_RADIUS=5.1
 const SPINUP=.46
 const MAX_SPREAD=.036
 # Base heat dissipation per second, its global +15% balance factor,

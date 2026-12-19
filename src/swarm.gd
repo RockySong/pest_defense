@@ -10,8 +10,8 @@ static func queen_tick(g,dt):
 	if not is_instance_valid(q) or q.dead:return
 	q.summon_timer-=dt
 	q.stinger_timer-=dt
-	if q.summon_timer<=0. and g.remaining>0:
-		var amount=mini(g.remaining,randi_range(2,4))
+	if q.summon_timer<=0. and g.remaining>g.reserved:
+		var amount=mini(g.remaining-g.reserved,randi_range(2,4))
 		var azimuth=randf()*TAU
 		for j in amount:
 			var offset=Vector3.RIGHT.rotated(Vector3.UP,azimuth+j*TAU/amount)*randf_range(2.95,5.8)
@@ -26,15 +26,91 @@ static func queen_tick(g,dt):
 		g.sound("charm",-13.,.68)
 		q.summon_timer=randf_range(7.,10.)
 	if q.stinger_timer<=0.:
-		var origin=q.position+Vector3.UP*2.7
+		guided_sting(g,q.position+Vector3.UP*2.7)
+		q.stinger_timer=randf_range(3.6,4.6)
+
+static func guided_sting(g,origin):
+	var end=g.towers[g.selected].origin-Vector3(0,1.63,1.25)
+	var f=g.send_flight(Arc.GUIDED,origin,end,clampf(origin.distance_to(end)/17.,1.72,3.7),56.,0.,-2)
+	f.radius=.98
+	f.make_spine(g.fx)
+	g.spines.append(f)
+	g.fx.impact(origin,FX.MAGIC,2.45)
+	g.sound("swish",-7.,.73)
+
+# Each midge has its own phase, panel and approach path. Even under a spell
+# it must physically reach its victim, and never shoots a HEX bolt.
+static func midge(g,e,dt):
+	e.charmed=maxf(0.,e.charmed-dt)
+	var foe=g.closest(e.position) if e.charmed>0. else null
+	if e.charmed>0. and not foe:return
+	var dest=foe.position if foe else e.target
+	var delta=dest-e.position
+	var d=delta.length()
+	var t=e.clock+e.phase
+	var steer=clampf((d-2.)/14.,0.,1.)
+	var side=delta.cross(Vector3.UP).normalized()
+	var lateral=sin(3.37*t)+.61*cos(t*7.91+e.phase)
+	var vertical=.7*sin(4.52*t+e.phase)+.45*cos(6.13*t)
+	var drift=side*lateral+Vector3.UP*vertical
+	var dir=(delta.normalized()+drift*steer*.72).normalized()
+	e.position+=dir*minf(d,e.move_speed*(1.13+.29*sin(t*4.7))*dt)
+	e.position.y=maxf(e.position.y,g.valley.height(e.position.x,e.position.z)+.5)
+	e.rotation.y=atan2(dir.x,dir.z)
+	e.thorax.rotation.z=-lateral*.44
+	e.thorax.rotation.x=-asin(clampf(dir.y,-1.,1.))
+	if d<14.:g.fx.beam(e.last_position,e.position,Color("ff255f"),.038,.15,.58)
+	if d>(foe.radius+.46 if foe else .88):return
+	e.dead=true
+	g.resolve_midge(e,true)
+	g.fx.burst(e.position,Color("ff2953"),1.9)
+	g.sound("boom",-15.,1.6)
+	if foe:g.hurt(foe,76.,-1,false)
+	else:g.base_hit(Pest.DAMAGE[Pest.MIDGE])
+
+static func killer_bee(g,e,dt):
+	e.stinger_timer-=dt
+	e.air_time-=dt
+	var t=e.clock+e.phase
+	if e.position.distance_to(e.target)<2. or (e.air_time<=0. and e.position.z> -40.):
+		var s=-1. if e.position.x>0 else 1.
+		e.target=Vector3(s*randf_range(6.,22.),randf_range(6.2,12.5),randf_range(-36.,-23.))
+		e.air_time=randf_range(1.,2.35)
+	var travel=e.position.direction_to(e.target)
+	var drift=Vector3(sin(t*4.5)*.39,cos(t*5.1)*.62,sin(t*3.32)*.53)
+	e.position+=(travel+drift).normalized()*e.move_speed*dt*(1.+.25*sin(5.9*t))
+	e.position.z=minf(e.position.z,-21.)
+	e.position.y=clampf(e.position.y,4.5,14.)
+	e.rotation.y=lerp_angle(e.rotation.y,atan2(-e.position.x,-e.position.z),minf(dt*7.,1.))
+	e.thorax.rotation.z=-travel.x*.48+.22*sin(t*5.)
+	e.charge=clampf(1.-e.stinger_timer/.78,0.,1.)
+	e.thorax.rotation.x=.32*e.charge
+	if e.stinger_timer<=0.:
+		guided_sting(g,e.position+Vector3.DOWN*1.15)
+		e.stinger_timer=randf_range(5.,6.4)
+
+static func scorpion(g,e,d,dt):
+	var close=d<.82
+	if close:e.rotation.y=lerp_angle(e.rotation.y,atan2(-e.position.x,-e.position.z),minf(dt*12.,1.))
+	if d>30.:
+		e.cooldown=maxf(e.cooldown,.65)
+		return
+	if close and e.cooldown>1.46:e.cooldown=1.05
+	e.charge=clampf(1.-e.cooldown/.54,0.,1.)*(1. if close else .46)
+	if e.cooldown>0.:return
+	var tip=e.tail.to_global(Pest.Colony.STING)
+	if close:
+		var edge=e.target.normalized()*5.56+Vector3.UP*1.33
+		g.fx.beam(tip,edge,FX.LIME,.105,.19)
+		g.fx.impact(edge,FX.LIME,2.)
+		g.base_hit(Pest.DAMAGE[Pest.SCORPION])
+		e.cooldown=1.46
+	else:
 		var end=g.towers[g.selected].origin-Vector3(0,1.63,1.25)
-		var f=g.send_flight(Arc.GUIDED,origin,end,clampf(origin.distance_to(end)/17.,1.72,3.7),56.,0.,-2)
-		f.radius=.98
-		f.make_spine(g.fx)
-		g.spines.append(f)
-		g.fx.impact(origin,FX.MAGIC,2.45)
-		g.sound("swish",-7.,.73)
-		q.stinger_timer=randf_range(5.7,7.4)
+		g.send_flight(Arc.ACID,tip,end,clampf(tip.distance_to(end)/18.,.69,2.1),14.,0.,-2)
+		g.fx.impact(tip,FX.LIME,1.24)
+		e.cooldown=2.82
+	g.sound("acid",-13.,.81)
 
 static func throw_web(g,e):
 	var nearest=Pest.WEB_RANGE
@@ -105,10 +181,26 @@ static func ant(g,e,d):
 	if d>.72:return
 	e.dead=true
 	g.detonated+=1
-	g.fx.burst(e.position+Vector3.UP*.32,FX.FIRE,4.12)
-	g.fx.scatter_shell(e.position,e.radius)
-	g.sound("boom",-7.,1.28)
+	ant_burst(g,e,false)
 	g.base_hit(Pest.DAMAGE[Pest.ANT])
+
+static func ant_burst(g,e,shot_down):
+	var origin=e.position+Vector3.UP*.44
+	g.fx.burst(origin,FX.FIRE,3.25 if shot_down else 4.12)
+	g.fx.scatter_shell(e.position,e.radius)
+	g.sound("boom",-14. if shot_down else -7.,1.28)
+	for i in 12:
+		var spray=Vector3.RIGHT.rotated(Vector3.UP,i*TAU/12.)*randf_range(2.,7.)
+		spray.y=randf_range(.3,4.3)
+		g.fx.emit("orb",origin,Color("ff9d24"),Vector3.ONE*.19,.37,-.78,1.,spray)
+	if not shot_down:return
+	var count=randi_range(4,6)
+	var angle=randf()*TAU
+	for j in count:
+		var dir=Vector3.RIGHT.rotated(Vector3.UP,angle+j*TAU/count+randf_range(-.36,.36))
+		var end=origin+dir*randf_range(3.4,9.4)
+		end.y=g.valley.height(end.x,end.z)+.09
+		g.send_flight(Arc.MOLTEN,origin,end,randf_range(.64,1.14),8.,1.22,-2)
 
 # The ranged bolt shared by charmed pests and by the pests that turn on them.
 # hostile=false: a charmed pest shooting a normal pest.
@@ -129,6 +221,9 @@ static func hex_fight(g,e,foe,dt,hostile):
 		if distance>Pest.HEX_RANGE:
 			e.position+=dir.normalized()*dt*e.move_speed*1.3
 		if not e.flying:e.position.y=g.valley.height(e.position.x,e.position.z)+e.footing()
+	if e.kind==Pest.KILLER_BEE:
+		e.position.z=minf(e.position.z,-21.)
+		distance=e.position.distance_to(foe.position)
 	if distance<=Pest.HEX_RANGE and e.cooldown<=0:
 		var f=g.send_flight(Arc.HEX,e.position,foe.position,clampf(distance/31.,.22,1.26),(59.+Pest.DAMAGE[e.kind])*Pest.DUEL_DAMAGE_FACTOR,0.,-1,foe)
 		f.hostile=hostile

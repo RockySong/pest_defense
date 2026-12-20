@@ -9,7 +9,10 @@ const Arc=preload("res://src/flight.gd")
 const FX=preload("res://src/effects.gd")
 const Hud=preload("res://src/hud.gd")
 const Scoring=preload("res://src/scoring.gd")
-enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST, STAGES }
+const PerkRun=preload("res://src/perk_run.gd")
+enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST, STAGES, PERKS }
+var perks=PerkRun.new()
+var before_perks=PLAY
 const CORE_HP=[1800.,2000.,900.]
 const WAVES=[135,171,216,252,288,324]
 var aphid_schedule=[]
@@ -323,17 +326,21 @@ func checkpoint():
 	return progress.get_value(str(difficulty),"checkpoint",{})
 
 # Store only a cleared wave. Replaying an earlier wave never locks later stages.
-func save_wave():
-	if probe:return
-	var section=str(difficulty)
-	progress.set_value(section,"cleared",maxi(completed(),wave))
-	progress.set_value(section,"checkpoint",{
+func wave_snapshot():
+	return {
+		"perks":perks.snapshot(),
 		"wave":wave,"map":map_id,"hp":hp,"score":points.combat,"kills":kills,
 		"rewards":points.snapshot(),
 		"manual":manual_kills,"elapsed":elapsed,"summoned":summoned,
 		"detonated":detonated,"midges":midges_detonated,"intercepted":intercepted,
 		"dragonfly_meter":dragonfly_meter,"aphids_eaten":aphids_eaten
-	})
+	}
+
+func save_wave():
+	if probe:return
+	var section=str(difficulty)
+	progress.set_value(section,"cleared",maxi(completed(),wave))
+	progress.set_value(section,"checkpoint",wave_snapshot())
 	save_failed=progress.save(PROGRESS_PATH)!=OK
 
 func continue_wave():
@@ -347,7 +354,8 @@ func continue_wave():
 func begin(first=1,saved={}):
 	clear_battle()
 	opening_wave=first
-	opening_checkpoint=saved
+	opening_checkpoint=saved.duplicate(true)
+	perks.restore(saved.get("perks",{}),first-1,map_id)
 	selected=0
 	wave=first-1
 	elapsed=saved.get("elapsed",0.)
@@ -392,6 +400,8 @@ func begin(first=1,saved={}):
 		t.auto_rest=0.
 		t.kick=0.
 		t.spin=0.
+		t.free_shot=false
+		t.swap_cd=0.
 		t.spread=0.
 		t.rotation=Vector3(-.16,0,0)
 	mode=PLAY
@@ -399,12 +409,17 @@ func begin(first=1,saved={}):
 	update_camera(.01)
 	start_wave()
 	music.volume_db=-16
+	if perks.pending()>0 and not probe:open_perks()
 
 func cooldown_for(i):
 	return COOLDOWNS[i]*(EASY_COOLDOWN if difficulty==0 else 1.)
 
 func start_wave():
+	if wave>=opening_wave:
+		opening_checkpoint=wave_snapshot()
+		opening_wave=wave+1
 	wave+=1
+	perks.nitro_used=false
 	points.begin_wave()
 	remaining=WAVES[wave-1]
 	base_spawned=0
@@ -448,6 +463,33 @@ func resume():
 	set_control(true)
 	music.volume_db=-16.
 
+func open_perks():
+	if mode not in [PLAY,PAUSE]:return
+	before_perks=mode
+	perks.draw()
+	if intermission>0. and perks.pending()>0:save_wave()
+	mode=PERKS
+	hud.buttons.clear()
+	set_control(false)
+	music.volume_db=-24.
+
+func perk_action(action):
+	if mode!=PERKS:return
+	hud.buttons.clear()
+	if action=="reroll":
+		if perks.draw(true):sound("switch",-12.)
+	elif action.begins_with("pick"):
+		var id=perks.choose(int(action.substr(4)))
+		if id=="":return
+		sound("wave",-15.,1.4)
+		notice("已装备   /   "+perks.Catalog.CARDS[id].name,1.6)
+		if perks.pending()>0:perks.draw()
+		else:action="close"
+	if intermission>0.:save_wave()
+	if action=="close":
+		if before_perks==PAUSE:pause()
+		else:resume()
+
 func notice(msg,secs=1.55):
 	tip=msg
 	tip_t=secs
@@ -489,6 +531,14 @@ func handle_input(event):
 			return
 		if k in [KEY_F1,KEY_F2]:
 			option("book" if k==KEY_F1 else "atlas")
+			return
+		if mode==PERKS:
+			if k in [KEY_ESCAPE,KEY_P]:perk_action("close")
+			elif k==KEY_R:perk_action("reroll")
+			elif k>=KEY_1 and k<=KEY_5:perk_action("pick"+str(k-KEY_1))
+			return
+		if k==KEY_P and mode in [PLAY,PAUSE]:
+			open_perks()
 			return
 		if k==KEY_ESCAPE:
 			if mode==PLAY: pause()
@@ -539,6 +589,9 @@ func handle_input(event):
 
 func option(action):
 	sound("ping",-14.)
+	if mode==PERKS and action not in ["book","atlas"]:
+		perk_action(action)
+		return
 	if mode==BOOK and action.begins_with("manual_"):
 		hud.manual.choose(action.trim_prefix("manual_"))
 		return
@@ -562,6 +615,7 @@ func option(action):
 		"quit": shutdown()
 		"menu": to_menu()
 		"resume": resume()
+		"perks": open_perks()
 		"book","atlas":
 			if mode==BOOK and (hud.manual.tab==0)==(action=="book"):
 				option("back")
@@ -602,6 +656,7 @@ func switch_to(i):
 	towers[selected].auto_rest=0.
 	towers[selected].sequence=0
 	selected=i
+	if perks.has("swap") and towers[i].swap_cd<=0.:towers[i].free_shot=true
 	towers[selected].mount.visible=false
 	point_at(focus)
 	recoil=0.
@@ -672,7 +727,7 @@ func tick(dt):
 	fx.tick(dt)
 	update_camera(dt)
 	direct_wave(dt)
-	if mode!=PLAY:return
+	if mode!=PLAY or intermission>0.:return
 	for e in bugs:
 		if not e.dead: invasion(e,dt)
 	for i in range(dragonflies.size()-1,-1,-1):
@@ -683,6 +738,9 @@ func tick(dt):
 	for tower in towers:
 		operate(tower,dt)
 	move_flights(dt)
+	if hp>0 and perks.unlock(wave,points.wave_points):
+		sound("wave",-12.,1.48)
+		notice("战地改装已就绪    /    按 P 五选一",2.4)
 	fire_tap=false
 	for i in range(bugs.size()-1,-1,-1):
 		var e=bugs[i]
@@ -780,6 +838,7 @@ func direct_wave(dt):
 			spawn_t+=group_interval()
 	elif hp>0. and bugs.is_empty() and not flights.any(func(f):return f.owner==-2):
 		if wave<WAVES.size():
+			perks.unlock(wave,points.wave_points,true)
 			intermission=6.
 			hp=minf(max_hp,hp+200.)
 			sound("wave",-12.,1.31)
@@ -1064,7 +1123,9 @@ func operate_missiles(t,dt):
 	shoot(t,t.discharge(not active),target.position,target,not active,dt,override)
 
 func operate(t,dt):
-	t.cycle(dt)
+	var cooling=1.2 if perks.has("cool") else 1.
+	if t.idx!=selected and perks.has("watch"):cooling+=.15
+	t.cycle(dt,cooling)
 	if t.idx==2:
 		operate_missiles(t,dt)
 		return
@@ -1076,7 +1137,7 @@ func operate(t,dt):
 	t.tracking=target
 	var trigger=(target!=null and t.auto_rest<=0.) if auto_fire else (firing or fire_tap)
 	if t.idx==3:
-		t.drive(dt,trigger,zoom and not auto_fire)
+		t.drive(dt,trigger,zoom and not auto_fire,1.8 if perks.has("spin") else 1.)
 		motor_sound(t,not auto_fire)
 	if t.disabled>0.:return
 	if auto_fire and target:
@@ -1103,8 +1164,14 @@ func operate(t,dt):
 
 func shoot(t,muzzle,p,target,auto_fire,dt,override=false):
 	var i=t.idx
+	if t.locked>0. and perks.has("nitro") and not perks.nitro_used:
+		perks.nitro_used=true
+		t.heat=0.
+		t.locked=0.
+		notice("液氮循环   /   %02d 号塔解除过热"%(i+1))
 	var col=Color(Arc.COLOR[Arc.BURST]) if i==0 else Color(Tower.HUES[i])
-	var power=Tower.FORCE[i]*(.44 if auto_fire else 1.23)
+	var factor=perks.damage_factor(not auto_fire)
+	var power=Tower.FORCE[i]*(.44 if auto_fire else 1.23)*factor
 	var width=[.034,.11,.075,.021][i]*(.65 if auto_fire else 1.)
 	if not auto_fire and i!=2:
 		shake=maxf(shake,[.0038,.013,.0024,.0012][i])
@@ -1125,11 +1192,18 @@ func shoot(t,muzzle,p,target,auto_fire,dt,override=false):
 	if i==3 or (t.slimed>0. and i!=2):p=t.spread_point(muzzle,p)
 	travel=muzzle.distance_to(p)/Tower.SPEED[i]
 	match i:
-		0:send_flight(Arc.BURST,muzzle,p,clampf(travel,.09,1.5),power,Tower.BURST_RADIUS,i,null,not auto_fire)
-		1:send_flight(Arc.HEAVY,muzzle,p,clampf(travel,.16,1.78),power,Tower.HEAVY_RADIUS,i,null,not auto_fire)
+		0:send_flight(Arc.BURST,muzzle,p,clampf(travel,.09,1.5),power,Tower.BURST_RADIUS*(1.25 if perks.has("burst") else 1.),i,null,not auto_fire)
+		1:
+			var shell=send_flight(Arc.HEAVY,muzzle,p,clampf(travel,.16,1.78),power,Tower.HEAVY_RADIUS,i,null,not auto_fire)
+			if perks.has("pierce"):
+				shell.r*=.8
+				shell.direct_factor=1.25
 		2:
-			var missile=send_flight(Arc.SEEKER,muzzle,p,clampf(travel,.18,1.78),power if auto_fire else Tower.SEEKER_DAMAGE,Tower.SEEKER_RADIUS,i,target,override)
+			var missile=send_flight(Arc.SEEKER,muzzle,p,clampf(travel,.18,1.78),power if auto_fire else Tower.SEEKER_DAMAGE*factor,Tower.SEEKER_RADIUS,i,target,override)
 			missile.player_launched=not auto_fire
+			if perks.has("guide"):
+				missile.redirects_left=2
+				missile.guidance=1.15
 		3:send_flight(Arc.STREAM,muzzle,p,clampf(travel,.05,1.26),power,0.,i,null,not auto_fire)
 
 func send_flight(kind,a,b,duration,power,radius,owner,follow=null,manual=false):
@@ -1226,12 +1300,12 @@ func guide_missile(f):
 		f.b=f.follow.position
 		return
 	# Restart the curve at the current point so a new lock cannot teleport a missile.
-	var next=null if f.redirected or f.manual else missile_target(f.position,false,Tower.SEEKER_REACQUIRE)
+	var next=null if f.redirects_left<=0 or f.manual else missile_target(f.position,false,Tower.SEEKER_REACQUIRE)
 	if not next:
 		fx.impact(f.position,f.color,.56)
 		f.deactivate()
 		return
-	f.redirected=true
+	f.redirects_left-=1
 	f.follow=next
 	f.a=f.position
 	f.b=next.position
@@ -1324,15 +1398,15 @@ func move_flights(dt):
 				if f.kind==Arc.SLIME:
 					var tower=towers[f.tower_id]
 					if tower.idx!=2:
-						tower.slimed=Tower.SLIME_TIME
+						tower.slimed=Tower.SLIME_TIME*(.6 if perks.has("coat") else 1.)
 						fx.burst(f.position,f.color,1.1)
 						sound("acid",-14.,.81)
 				elif f.kind==Arc.WEB:
 					var tower=towers[f.tower_id]
-					tower.webbed=Tower.WEB_TIME
+					tower.webbed=Tower.WEB_TIME*(.6 if perks.has("coat") else 1.)
 					fx.impact(f.position,f.color,1.45)
 					sound("acid",-14.,1.38)
-					if tower.idx==selected:notice("疾行蛛缠绕   /   射速减半  3 秒",1.35)
+					if tower.idx==selected:notice("疾行蛛缠绕   /   射速减半  %s 秒"%String.num(tower.webbed,1),1.35)
 				elif f.kind==Arc.MIST:
 					var tower=towers[f.tower_id]
 					tower.disabled=5.
@@ -1380,7 +1454,7 @@ func blast(f,direct):
 		if d>r:continue
 		if e==direct and e is Pest and f.manual and f.kind==Arc.HEAVY:
 			points.cannon_hit(e)
-		shot_damage(e,f,f.power*(1.-.58*d/r))
+		shot_damage(e,f,f.power*(1.-.58*d/r)*(f.direct_factor if e==direct else 1.))
 	fx.burst(p,FX.FIRE,r*.81)
 	if r>4 or f.owner<0:
 		shake=maxf(shake,minf(r*.0014,.022))
@@ -1408,6 +1482,15 @@ func charmed_attack(e,power):
 	hurt(e,power,-1,false)
 
 func shot_damage(e,f,power):
+	if e is Pest and not e.dead and f.player_launched and f.owner>=0 and perks.has("cross"):
+		e.cross_hits[f.owner]=elapsed
+		for key in e.cross_hits.keys():
+			if elapsed-e.cross_hits[key]>3.:e.cross_hits.erase(key)
+		if e.cross_hits.size()>=3:
+			e.cross_hits.clear()
+			power+=60.
+			fx.circle(e.position,FX.ICE,e.radius+.4,.35)
+			notice("交叉火力   /   追加 60 伤害",.85)
 	hurt(e,power,f.owner,f.player_launched,false,false,f)
 
 func hurt(e,power,owner,manual=true,allow_charmed=false,captured=false,shot=null):
@@ -1455,8 +1538,8 @@ func base_hit(amount):
 
 func charm_duration(kind):
 	if kind==Pest.QUEEN:return 0.
-	if kind in [Pest.KILLER_BEE,Pest.SCORPION]:return ELITE_CHARM_DURATION
-	return CHARM_DURATION
+	var duration=CHARM_DURATION+(2. if perks.has("scent") else 0.)
+	return duration*.5 if kind in [Pest.KILLER_BEE,Pest.SCORPION] else duration
 
 func cast(i):
 	if cds[i]>0:
@@ -1487,7 +1570,7 @@ func cast(i):
 					e.charmed=duration
 					e.cooldown=.1
 					e.recent=duration
-					if duration==ELITE_CHARM_DURATION:elites+=1
+					if e.kind in [Pest.KILLER_BEE,Pest.SCORPION]:elites+=1
 					n+=1
 			if n+friends==0:
 				notice("范围内没有可魅惑的害虫",1.25)
@@ -1495,9 +1578,10 @@ func cast(i):
 			var charm_color=Dragonfly.FRIEND if friends>0 else FX.MAGIC
 			fx.burst(p,charm_color,2.7)
 			fx.circle(ground,charm_color,CHARM_RADIUS,1.52)
-			var detail="持续 %d 秒"%CHARM_DURATION
-			if elites==n:detail="小首领 %d 秒"%ELITE_CHARM_DURATION
-			elif elites>0:detail="普通 %d 秒  ·  小首领 %d 秒"%[CHARM_DURATION,ELITE_CHARM_DURATION]
+			var duration_normal=charm_duration(Pest.HORNET)
+			var detail="持续 %d 秒"%duration_normal
+			if elites==n:detail="小首领 %d 秒"%(duration_normal*.5)
+			elif elites>0:detail="普通 %d 秒  ·  小首领 %d 秒"%[duration_normal,duration_normal*.5]
 			var message="魅惑成功  × %d    /    "%n+detail
 			if friends>0:
 				message="蜻蜓捕食中" if n==0 else "蜻蜓捕食中   ·   "+message

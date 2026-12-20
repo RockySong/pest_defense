@@ -32,6 +32,8 @@ var delay=0.
 var locked=0.
 var heat_factor=1.
 var cool_factor=1.
+var free_shot=false
+var swap_cd=0.
 var disabled=0.
 var webbed=0.
 const WEB_TIME=3.
@@ -155,13 +157,14 @@ func build_unit(g,s):
 				g.box(Vector3(0,w,-2.09-.081*j),Vector3(w,.014,.052),dark,1)
 	g.xform=Transform3D.IDENTITY
 
-func cycle(dt):
+func cycle(dt,cooling=1.):
+	swap_cd=maxf(0.,swap_cd-dt)
 	slimed=maxf(0.,slimed-dt)
 	disabled=maxf(0.,disabled-dt)
 	if locked>0:
 		locked=maxf(0,locked-dt)
 		heat=locked/(2.25*heat_factor)
-	else: heat=maxf(0,heat-dt*COOLING*COOLING_BONUS*cool_factor)
+	else: heat=maxf(0,heat-dt*COOLING*COOLING_BONUS*cool_factor*cooling)
 	# Slowing the firing clock also covers a round already reloading. Only
 	# the webbed fraction of the last frame runs at half speed.
 	var fire_dt=dt-minf(webbed,dt)*.5
@@ -176,10 +179,10 @@ func cycle(dt):
 
 # Zoom keeps the motor running without firing. Short pauses settle the barrels
 # faster than the motor coasts down, so controlled bursts stay accurate.
-func drive(dt,trigger,pre_spin):
+func drive(dt,trigger,pre_spin,coast=1.):
 	var ready=locked<=0. and disabled<=0.
 	var running=ready and (trigger or pre_spin)
-	spin=move_toward(spin,1. if running else 0.,dt/(SPINUP if running else .78))
+	spin=move_toward(spin,1. if running else 0.,dt/(SPINUP if running else .78*coast))
 	var firing=ready and trigger
 	spread=move_toward(spread,1. if firing else 0.,dt/(1.8 if firing else .36))
 	for rotor in rotors:rotor.rotate_object_local(Vector3.BACK,spin*dt*rate*.009)
@@ -205,7 +208,10 @@ func change(step):
 
 func discharge(auto_fire):
 	delay+=60./firing_rate()
-	heat=minf(1,heat+HEAT[idx]*heat_factor)
+	if free_shot and not auto_fire:
+		free_shot=false
+		swap_cd=5.
+	else:heat=minf(1,heat+HEAT[idx]*heat_factor)
 	if heat>=.999: locked=2.25*heat_factor
 	kick=[.67,1.,.5,.19][idx]
 	side=-side

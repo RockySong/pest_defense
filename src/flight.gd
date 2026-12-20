@@ -23,7 +23,9 @@ var power
 var r
 var owner
 var follow
-var redirected=false
+var redirects_left=1
+var guidance=1.
+var direct_factor=1.
 var player_launched=false
 var scored_kills=0
 var manual
@@ -115,7 +117,8 @@ func sample(u):
 	if kind==STREAM or kind==BURST:lift=.64
 	point.y+=FALL[kind]*duration*duration*u*(lift-u)
 	if kind==SEEKER:
-		point.x+=curve*sin(PI*u)
+		# Reach the homing section earlier without changing arrival time.
+		point.x+=curve*sin(PI*minf(1.,u*guidance))
 	if kind==GUIDED:
 		point.x+=sin(u*TAU)*1.73*sin(u*PI)
 	return point

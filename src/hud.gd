@@ -3,6 +3,7 @@ extends Control
 const Tower=preload("res://src/tower.gd")
 const Pest=preload("res://src/pest.gd")
 const Scoring=preload("res://src/scoring.gd")
+const PerkMenu=preload("res://src/perk_menu.gd")
 const REWARD_COLORS=[Color("ffc14f"),Color("ff9048"),Color("dc8aff"),Color("85ceff"),Color("59f2dc")]
 const INK=Color("091620")
 const PALE=Color("f6f7ee")
@@ -119,6 +120,7 @@ func _draw():
 		game.PLAY: battle()
 		game.PAUSE: panel()
 		game.BOOK: manual.render(self)
+		game.PERKS: PerkMenu.render(self)
 		game.WIN,game.LOST: result()
 	if game.show_fps:txt("%d FPS"%roundi(Engine.get_frames_per_second()),36,22,16,MINT,digits,0,true)
 
@@ -212,6 +214,7 @@ func panel():
 	button(805,414,205,62,"3D 图鉴","atlas","F2")
 	button(590,491,420,62,"重新开始","begin")
 	button(590,568,420,62,"返回主界面","menu")
+	button(590,645,420,62,"战地改装    %d / 6"%game.perks.owned.size(),"perks","P")
 	settings(837)
 
 func result():
@@ -294,6 +297,7 @@ func battle():
 	if tower.slimed>0.:
 		center_note("蚜虫黏液   /   精度下降    %.1f s"%tower.slimed,579,19)
 	reward_feed()
+	PerkMenu.ribbon(self)
 	status()
 	equipment(locks.size())
 	skills()

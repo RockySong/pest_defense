@@ -4,6 +4,10 @@ const Swarm=preload("res://src/swarm.gd")
 const Valley=preload("res://src/valley.gd")
 const Pest=preload("res://src/pest.gd")
 const Dragonfly=preload("res://src/dragonfly.gd")
+const Visitor=preload("res://src/visitor.gd")
+const SupportBug=preload("res://src/support_bug.gd")
+const Shield=preload("res://src/shield.gd")
+var shield=Shield.new()
 const Tower=preload("res://src/tower.gd")
 const Arc=preload("res://src/flight.gd")
 const FX=preload("res://src/effects.gd")
@@ -20,7 +24,7 @@ var preview_map=-1
 var preview_schedule=[]
 var base_spawned=0
 var aphids_spawned=0
-const DENSITY=1.5*1.10
+const DENSITY=1.5*1.05
 # Waves 4-6 ramped up too fast, so their spawn density is eased by 10% / 16% / 25%.
 # Only the interval between groups grows; each group still spawns the same number of pests.
 const WAVE_DENSITY=[1.,1.,1.,.9,.84,.75]
@@ -36,9 +40,9 @@ var summoned=0
 var detonated=0
 var midges_detonated=0
 var aphids_eaten=0
-var dragonflies=[]
-var dragonfly_meter=0
-const DRAGONFLY_INTERVAL=20
+var visitors=[]
+var visitor_meters=[0,0,0]
+var visitor_rng=RandomNumberGenerator.new()
 var special_groups=[]
 var reserved=0
 const WAVE_NAMES=["初袭","地下奔流","毒雾来袭","甲壳洪流","天幕失守","虫后降临"]
@@ -53,7 +57,6 @@ const COOLDOWNS=[8.8,17.92,14.56]
 const EASY_COOLDOWN=.750
 const CHARM_RADIUS=5.75
 const CHARM_DURATION=6.
-const ELITE_CHARM_DURATION=CHARM_DURATION*.5
 const SKY_DAMAGE=520.
 const CLUSTER_DAMAGE=88.
 const SPINE_VOLLEY=3
@@ -267,10 +270,16 @@ func apply_quality():
 	for n in valley.get_children():
 		if n is DirectionalLight3D and n.light_energy>1: n.shadow_enabled=quality>0
 
+func clear_visitors():
+	shield.clear()
+	for npc in visitors:
+		if is_instance_valid(npc):npc.free()
+	visitors.clear()
+
 func clear_battle():
-	for e in bugs+display+dragonflies:
+	clear_visitors()
+	for e in bugs+display:
 		if is_instance_valid(e):e.free()
-	dragonflies.clear()
 	bugs.clear()
 	display.clear()
 	queen=null
@@ -333,7 +342,8 @@ func wave_snapshot():
 		"rewards":points.snapshot(),
 		"manual":manual_kills,"elapsed":elapsed,"summoned":summoned,
 		"detonated":detonated,"midges":midges_detonated,"intercepted":intercepted,
-		"dragonfly_meter":dragonfly_meter,"aphids_eaten":aphids_eaten
+		"visitors":visitor_meters.duplicate(),"visitor_state":visitor_rng.state,
+		"aphids_eaten":aphids_eaten
 	}
 
 func save_wave():
@@ -367,7 +377,9 @@ func begin(first=1,saved={}):
 	detonated=saved.get("detonated",0)
 	midges_detonated=saved.get("midges",0)
 	aphids_eaten=saved.get("aphids_eaten",0)
-	dragonfly_meter=saved.get("dragonfly_meter",0)
+	visitor_meters=saved.get("visitors",[saved.get("dragonfly_meter",0),0,0]).duplicate()
+	visitor_rng.seed=map_id*41+first
+	if saved.has("visitor_state"):visitor_rng.state=saved.visitor_state
 	intercepted=saved.get("intercepted",0)
 	max_hp=CORE_HP[difficulty]
 	hp=saved.get("hp",max_hp)
@@ -481,6 +493,8 @@ func perk_action(action):
 	elif action.begins_with("pick"):
 		var id=perks.choose(int(action.substr(4)))
 		if id=="":return
+		if id=="friend":
+			for visitor in visitors:visitor.extend_stay()
 		sound("wave",-15.,1.4)
 		notice("已装备   /   "+perks.Catalog.CARDS[id].name,1.6)
 		if perks.pending()>0:perks.draw()
@@ -727,13 +741,20 @@ func tick(dt):
 	fx.tick(dt)
 	update_camera(dt)
 	direct_wave(dt)
-	if mode!=PLAY or intermission>0.:return
+	if mode!=PLAY:return
+	if intermission>0.:
+		for t in towers:cycle_tower(t,dt)
+		towers[3].drive(dt,false,false,1.8 if perks.has("spin") else 1.)
+		motor_sound(towers[3],false)
+		fire_tap=false
+		return
+	shield.tick(dt)
 	for e in bugs:
 		if not e.dead: invasion(e,dt)
-	for i in range(dragonflies.size()-1,-1,-1):
-		var npc=dragonflies[i]
+	for i in range(visitors.size()-1,-1,-1):
+		var npc=visitors[i]
 		if npc.advance(self,dt):
-			dragonflies.remove_at(i)
+			visitors.remove_at(i)
 			npc.queue_free()
 	for tower in towers:
 		operate(tower,dt)
@@ -837,6 +858,9 @@ func direct_wave(dt):
 				remaining-=1
 			spawn_t+=group_interval()
 	elif hp>0. and bugs.is_empty() and not flights.any(func(f):return f.owner==-2):
+		clear_visitors()
+		for f in flights:f.deactivate()
+		flights.clear()
 		if wave<WAVES.size():
 			perks.unlock(wave,points.wave_points,true)
 			intermission=6.
@@ -878,16 +902,7 @@ func spawn(k,lane,near_queen=null,counted=true):
 	e.rotation.y=atan2(goal.x-p.x,goal.z-p.z)
 	bugs.append(e)
 	fx.impact(e.position,FX.FIRE,1.24)
-	if wave>=2 and counted:
-		dragonfly_meter+=1
-		if dragonfly_meter>=DRAGONFLY_INTERVAL:
-			dragonfly_meter-=DRAGONFLY_INTERVAL
-			var npc=Dragonfly.new()
-			add_child(npc)
-			var center=e.position.move_toward(Pest.CORE_EDGE,4.)
-			center.y=clampf(e.position.y+1.55,4.,10.)
-			npc.setup(center)
-			dragonflies.append(npc)
+	if counted:count_visitors(e.position)
 	if counted and k!=Pest.APHID:
 		base_spawned+=1
 		var slots=aphid_schedule[wave-1]
@@ -896,6 +911,22 @@ func spawn(k,lane,near_queen=null,counted=true):
 			var offset=Vector3.RIGHT.rotated(Vector3.UP,randf()*TAU)*2.
 			spawn(Pest.APHID,lane,e.position+offset)
 	return e
+
+func count_visitors(where):
+	for i in Visitor.NAMES.size():
+		if wave<Visitor.FIRST[i]:continue
+		visitor_meters[i]+=1
+		if visitor_meters[i]<Visitor.INTERVAL[i]:continue
+		visitor_meters[i]=0
+		var npc=Dragonfly.new() if i==Visitor.DRAGONFLY else SupportBug.new(i)
+		add_child(npc)
+		var center=where.move_toward(Pest.CORE_EDGE,4.+i*1.4)
+		center.y=clampf(where.y+1.55,4.,10.)
+		npc.phase=visitor_rng.randf()*TAU
+		if i==Visitor.SCARAB:npc.floor_height=valley.height(center.x,center.z)
+		npc.setup(center)
+		if perks.has("friend"):npc.extend_stay()
+		visitors.append(npc)
 
 func closest(pos,heavy=false):
 	var best_rank=3
@@ -928,6 +959,12 @@ func closest_charmed(pos):
 
 func invasion(e,dt):
 	e.last_position=e.position
+	if e.stunned>0.:
+		e.stunned=maxf(0.,e.stunned-dt)
+		e.charmed=maxf(0.,e.charmed-dt)
+		e.pulse=maxf(0.,e.pulse-dt)
+		e.thorax.material_overlay=null
+		return
 	e.animate(dt)
 	e.cooldown-=dt
 	if e.kind==Pest.MIDGE:
@@ -1038,7 +1075,7 @@ func fire_spine(e):
 	return first
 
 func attackables(player):
-	return bugs+dragonflies if player and not dragonflies.is_empty() else bugs
+	return bugs+visitors if player and not visitors.is_empty() else bugs
 
 func aim():
 	var pos=camera.position
@@ -1113,7 +1150,7 @@ func operate_missiles(t,dt):
 	if t.delay>0. or (not active and t.auto_rest>0.):return
 	# Only explicit fire may hit a charmed pest or intercept a spine.
 	var target=aim()[0] if active else null
-	var override=target is Arc or target is Dragonfly or (target!=null and target.charmed>0.)
+	var override=target is Arc or target is Visitor or (target!=null and target.charmed>0.)
 	if not override:target=missile_target(t.origin,active)
 	t.tracking=target
 	if not target:return
@@ -1122,10 +1159,13 @@ func operate_missiles(t,dt):
 		t.rotation=Vector3(atan2(dir.y,Vector2(dir.x,dir.z).length()),atan2(-dir.x,-dir.z),0)
 	shoot(t,t.discharge(not active),target.position,target,not active,dt,override)
 
-func operate(t,dt):
+func cycle_tower(t,dt):
 	var cooling=1.2 if perks.has("cool") else 1.
 	if t.idx!=selected and perks.has("watch"):cooling+=.15
 	t.cycle(dt,cooling)
+
+func operate(t,dt):
+	cycle_tower(t,dt)
 	if t.idx==2:
 		operate_missiles(t,dt)
 		return
@@ -1223,7 +1263,7 @@ func intercept(spike):
 
 func can_hit(e,manual):
 	if not is_instance_valid(e):return false
-	if e is Dragonfly:return manual and e.state!=Dragonfly.EXIT
+	if e is Visitor:return manual and e.state!=Visitor.EXIT
 	return not e.dead and (manual or (not e is Arc and e.charmed<=0.))
 
 # A HEX bolt fired by a charmed pest only tracks normal pests, and a bolt fired
@@ -1281,7 +1321,7 @@ func expand_burst(f,dt):
 		if not can_hit(e,f.manual) or f.burst_hits.has(e.get_instance_id()):continue
 		var d=blast_distance(e,f.position)
 		if d>radius:continue
-		if e is Dragonfly:
+		if e is Visitor:
 			e.depart()
 			continue
 		f.burst_hits[e.get_instance_id()]=true
@@ -1316,7 +1356,7 @@ func guide_missile(f):
 func missile_impact(f,target):
 	if target:shot_damage(target,f,f.power)
 	for e in attackables(f.player_launched):
-		if e==target or not can_hit(e,f.player_launched if e is Dragonfly else f.manual):continue
+		if e==target or not can_hit(e,f.player_launched if e is Visitor else f.manual):continue
 		var d=blast_distance(e,f.position)
 		if d<f.r:shot_damage(e,f,f.power*Tower.SEEKER_SPLASH*(1.-d/f.r))
 	fx.burst(f.position,f.color,f.r*.81)
@@ -1395,7 +1435,9 @@ func move_flights(dt):
 		if f.owner==-2 and not f.dead:
 			f.draw_trail(fx)
 			if f.t>=f.duration:
-				if f.kind==Arc.SLIME:
+				if shield.block(self,f):
+					pass # The common cleanup below also removes incoming spine markers.
+				elif f.kind==Arc.SLIME:
 					var tower=towers[f.tower_id]
 					if tower.idx!=2:
 						tower.slimed=Tower.SLIME_TIME*(.6 if perks.has("coat") else 1.)
@@ -1494,8 +1536,8 @@ func shot_damage(e,f,power):
 	hurt(e,power,f.owner,f.player_launched,false,false,f)
 
 func hurt(e,power,owner,manual=true,allow_charmed=false,captured=false,shot=null):
-	if e is Dragonfly:
-		if manual and e.state!=Dragonfly.EXIT:e.depart()
+	if e is Visitor:
+		if manual and e.state!=Visitor.EXIT:e.depart()
 		return
 	if e.dead or (e.charmed>0 and not manual and not allow_charmed):return
 	e.hp-=power
@@ -1557,11 +1599,11 @@ func cast(i):
 		0:
 			var n=0
 			var elites=0
-			var friends=0
-			for npc in dragonflies:
-				if npc.state==Dragonfly.ORBIT and npc.position.distance_to(p)<CHARM_RADIUS:
+			var friends=[]
+			for npc in visitors:
+				if npc.state==Visitor.ORBIT and npc.position.distance_to(p)<CHARM_RADIUS:
 					npc.befriend(CHARM_DURATION)
-					friends+=1
+					friends.append(Visitor.NAMES[npc.species])
 			for e in bugs:
 				if e.dead:continue
 				var duration=charm_duration(e.kind)
@@ -1572,10 +1614,10 @@ func cast(i):
 					e.recent=duration
 					if e.kind in [Pest.KILLER_BEE,Pest.SCORPION]:elites+=1
 					n+=1
-			if n+friends==0:
-				notice("范围内没有可魅惑的害虫",1.25)
+			if n==0 and friends.is_empty():
+				notice("范围内没有可魅惑的害虫或访客",1.25)
 				return
-			var charm_color=Dragonfly.FRIEND if friends>0 else FX.MAGIC
+			var charm_color=Visitor.FRIEND if not friends.is_empty() else FX.MAGIC
 			fx.burst(p,charm_color,2.7)
 			fx.circle(ground,charm_color,CHARM_RADIUS,1.52)
 			var duration_normal=charm_duration(Pest.HORNET)
@@ -1583,8 +1625,8 @@ func cast(i):
 			if elites==n:detail="小首领 %d 秒"%(duration_normal*.5)
 			elif elites>0:detail="普通 %d 秒  ·  小首领 %d 秒"%[duration_normal,duration_normal*.5]
 			var message="魅惑成功  × %d    /    "%n+detail
-			if friends>0:
-				message="蜻蜓捕食中" if n==0 else "蜻蜓捕食中   ·   "+message
+			if not friends.is_empty():
+				message="、".join(friends)+"已结盟"+("   ·   "+message if n>0 else "")
 			notice(message)
 			sound("charm",-7.)
 		1:

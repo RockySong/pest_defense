@@ -84,6 +84,28 @@ func inputs():
 	g.option("begin")
 	check(g.wave==2 and g.perks.owned==chosen and g.perks.pending()==0,"retry current wave")
 
+func config_roundtrip():
+	# Use the real ConfigFile codec without writing the player's progress.
+	g.begin(3)
+	g.open_perks()
+	g.perk_action("pick0")
+	g.perk_action("reroll")
+	g.perk_action("close")
+	g.perks.unlock(3,0,true)
+	g.visitor_meters=[13,7,4]
+	var data=g.wave_snapshot()
+	var save=ConfigFile.new()
+	save.set_value("1","checkpoint",data)
+	var copy=ConfigFile.new()
+	check(copy.parse(save.encode_to_text())==OK,"decode save")
+	var next=g.perks.snapshot()
+	g.perks.draw(true)
+	var expected=g.perks.offers.duplicate()
+	g.begin(4,copy.get_value("1","checkpoint"))
+	check(g.perks.snapshot()==next and g.visitor_meters==[13,7,4],"preserve choices and counters")
+	check(g.perks.draw(true) and g.perks.offers==expected,"next roll after continue")
+	check(g.perks.pending()==2 and g.perks.rerolls==0,"no free rolls after load")
+
 func effects():
 	g.begin()
 	var p=g.perks
@@ -137,6 +159,7 @@ func run():
 	g.difficulty=1
 	selection()
 	inputs()
+	config_roundtrip()
 	effects()
 	print("Perk test ", "FAILED" if failed else "OK")
 	g.shutdown(1 if failed else 0)

@@ -1,8 +1,9 @@
 extends Node
 # Headless balance run: -- --verify [--easy|--hard] [--map=SEED] [--cruise|--support]
-# 没有断言。自动玩家打完整局，只打印波次、核心血量、击杀和用时，供调数值参考。
+# 记录得分采样、改装、来访结盟和通关状态，供调数值参考。
 # 旧的机制/数值断言测试保留在 git 历史提交 883d630 中。
 var game
+var allies=[0,0,0]
 
 func start(g):
 	game=g
@@ -22,6 +23,7 @@ func run():
 	g.begin()
 	var support="--support" in OS.get_cmdline_user_args()
 	var cruise=support or "--cruise" in OS.get_cmdline_user_args()
+	var upgrades=not "--no-perks" in OS.get_cmdline_user_args()
 	if cruise:
 		g.switch_to(2)
 		g.firing=true
@@ -31,6 +33,17 @@ func run():
 	var sample=30
 	for i in 32000:
 		if g.mode!=g.PLAY:break
+		if upgrades and g.perks.pending():
+			g.perks.draw()
+			var priority=["cool","watch","guide","auto","nitro","scent","coat","burst","spin","friend","pierce","swap","cross"] if cruise else ["cool","solo","watch","burst","nitro","cross","swap","scent","pierce","guide","spin","coat","friend"]
+			for id in priority:
+				if id in g.perks.offers:
+					g.open_perks()
+					g.perk_action("pick"+str(g.perks.offers.find(id)))
+					if cruise:g.firing=true
+					print("card ",g.wave," at ",snappedf(g.elapsed,.1),"s ",id)
+					break
+		if not cruise or support:recruit(g)
 		if not cruise:autoplay(g)
 		elif support and i%60==0:
 			# Stay on tower 3 and check for a skill opportunity every three seconds.
@@ -50,9 +63,20 @@ func run():
 		if i%200==0:await get_tree().process_frame
 	var result="WIN" if g.mode==g.WIN else ("LOST" if g.mode==g.LOST else "TIMEOUT")
 	print("----- balance run [",g.LEVELS[g.difficulty],"] ",result," -----")
+	print("cards=",g.perks.owned," allies=",allies)
 	print("combat=",g.points.combat,"  final=",g.score,"  rewards=",g.points.snapshot())
 	print("wave=",g.wave,"/6  core=",snappedf(g.hp,1.),"/",g.max_hp,"  kills=",g.kills,"  detonated=",g.detonated,"  midges=",g.midges_detonated,"  eaten=",g.aphids_eaten,"  summoned=",g.summoned,"  seconds=",snappedf(g.elapsed,.1))
 	g.shutdown(0)
+
+func recruit(g):
+	if g.cds[0]>0. or g.intermission>0.:return
+	for npc in g.visitors:
+		if npc.state!=g.Visitor.ORBIT:continue
+		g.point_at(npc.position)
+		g.update_camera(0.)
+		g.cast(0)
+		if npc.state==g.Visitor.HUNT:allies[npc.species]+=1
+		return
 
 # Simple tower-switching and skill rotation used only to keep the auto-player alive.
 func autoplay(g):

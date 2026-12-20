@@ -298,6 +298,11 @@ func battle():
 		center_note("蚜虫黏液   /   精度下降    %.1f s"%tower.slimed,579,19)
 	reward_feed()
 	PerkMenu.ribbon(self)
+	if game.shield.hp>0.:
+		slab(36,232,289,58,GLASS)
+		txt("镜甲护盾   %d"%ceili(game.shield.hp),53,263,19,GOLD,heavy)
+		txt("%.1f s"%game.shield.time_left,304,263,20,PALE,digits,2)
+		bar(54,274,250,5,game.shield.hp/game.Shield.CAPACITY,GOLD)
 	status()
 	equipment(locks.size())
 	skills()
@@ -344,27 +349,27 @@ func compass():
 		var diff=e.position-game.camera.position
 		var x=800+(rad_to_deg(atan2(diff.x,-diff.z))-yaw)*6.5
 		if abs(x-800)<270:draw_circle(Vector2(x,80),3.5 if diff.length()<18 else 2.4,RED if diff.length()<18 else GOLD)
-	for npc in game.dragonflies:
-		if npc.state==game.Dragonfly.EXIT:continue
+	for npc in game.visitors:
+		if npc.state==game.Visitor.EXIT:continue
 		var diff=npc.position-game.camera.position
 		var x=800+(rad_to_deg(atan2(diff.x,-diff.z))-yaw)*6.5
-		if abs(x-800)<270:draw_circle(Vector2(x,80),5.,game.Dragonfly.AQUA)
+		if abs(x-800)<270:draw_circle(Vector2(x,80),5.,game.Visitor.AQUA)
 
-func dragonfly_tags(target):
-	for npc in game.dragonflies:
-		if npc.state==game.Dragonfly.EXIT and not npc.cargo:continue
+func visitor_tags(target):
+	for npc in game.visitors:
+		if npc.state==game.Visitor.EXIT and not npc.cargo:continue
 		if not game.camera.is_position_in_frustum(npc.position):continue
 		var pt=local(game.camera.unproject_position(npc.position))
 		var dy=maxf(111.,pt.y-clampf(1180./npc.position.distance_to(game.camera.position),31.,96.))
-		if npc.state==game.Dragonfly.ORBIT:
-			var label="Q  魅惑蜻蜓" if npc==target else "蜻蜓"
-			txt(label,pt.x,dy-6,17,game.Dragonfly.AQUA,heavy,1,true)
-			bar(pt.x-25,dy,50,3,npc.time_left/game.Dragonfly.ORBIT_TIME,game.Dragonfly.AQUA)
+		if npc.state==game.Visitor.ORBIT:
+			var label=("Q  结盟  " if npc==target else "")+game.Visitor.NAMES[npc.species]
+			txt(label,pt.x,dy-6,17,game.Visitor.AQUA,heavy,1,true)
+			bar(pt.x-25,dy,50,3,npc.time_left/npc.stay,game.Visitor.AQUA)
 		else:
 			var center=Vector2(pt.x,dy-6)
 			draw_circle(center,17,Color(INK,.94))
-			draw_arc(center,16.,0.,TAU,36,game.Dragonfly.FRIEND,2.,true)
-			txt("友",center.x,center.y+7,20,game.Dragonfly.FRIEND,heavy,1)
+			draw_arc(center,16.,0.,TAU,36,game.Visitor.FRIEND,2.,true)
+			txt("友",center.x,center.y+7,20,game.Visitor.FRIEND,heavy,1)
 
 func tags(locks):
 	var left=0
@@ -412,6 +417,8 @@ func tags(locks):
 				draw_circle(Vector2(x,dy-24),17,Color(INK,.93))
 				draw_arc(Vector2(x,dy-24),16.,-PI*.5,-PI*.5+TAU*minf(1.,e.charmed/game.charm_duration(e.kind)),36,VIOLET,2.4,true)
 				txt("乱",x,dy-17,20,VIOLET,heavy,1)
+			elif e.stunned>0.:
+				txt("麻痹",x,dy-9,17,MINT,heavy,1,true)
 			elif elite:
 				var title=Pest.NAMES[e.kind]
 				if e.kind==Pest.KILLER_BEE and e.charge>.01:title+=" · 制导"
@@ -440,7 +447,7 @@ func tags(locks):
 		else:
 			line(Vector2(x-5,y-4),Vector2(x,y),col)
 			line(Vector2(x,y),Vector2(x+5,y-4),col)
-	dragonfly_tags(target)
+	visitor_tags(target)
 	for spike in game.spines:
 		if spike.dead or game.camera.is_position_behind(spike.position):continue
 		var p=local(game.camera.unproject_position(spike.position))

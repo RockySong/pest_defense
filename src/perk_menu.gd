@@ -108,7 +108,7 @@ static func render(h):
 			var r=Rect2(x,752,230,62)
 			h.slab(x,752,230,62,Color("183044"))
 			h.txt(card.name,x+114,792,22,Color(card.color),h.heavy,1)
-			if r.has_point(h.pointer):h.txt(card.text.replace("\n","  "),1524,727,18,h.DIM,h.normal,2)
+			if r.has_point(h.pointer):h.txt(card.stat+"    "+card.text.replace("\n","  "),1524,727,18,h.DIM,h.normal,2)
 	else:
 		if p.owned.is_empty():h.txt("第一张改装即将解锁",800,405,38,h.PALE,h.heavy,1)
 		for i in p.owned.size():
@@ -120,6 +120,7 @@ static func render(h):
 			h.slab(x,y,472,181,Color("142b3b"))
 			glyph(h,id,Vector2(x+75,y+90),c)
 			h.txt(card.name,x+154,y+56,26,c,h.heavy)
+			h.txt(card.stat,x+450,y+55,21,c,h.heavy,2)
 			var lines=card.text.split("\n")
 			for j in lines.size():h.txt(lines[j],x+154,y+100+j*30,19,h.PALE)
 		var status="本局已集齐 6 项改装" if p.owned.size()==6 else ("下一关开放新改装" if p.unlocked>=g.wave else "本关得分   %d / %d"%[g.points.wave_points,Run.threshold(g.wave)])

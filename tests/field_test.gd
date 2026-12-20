@@ -70,7 +70,7 @@ func check_manual():
 	check(g.mode==g.PAUSE and not is_instance_valid(v),"return from book")
 	key(KEY_ESCAPE)
 	check(g.mode==g.PLAY and g.elapsed==elapsed and not g.firing,"battle advanced")
-	print("Manual: ",m.RECORDS[0].size()," chapters, 23 entries, input and paused battle checked")
+	print("Manual: ",m.RECORDS[0].size()," chapters, 25 entries, input and paused battle checked")
 
 func check_waves():
 	var other=g.plan_aphids(78412)

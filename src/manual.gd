@@ -98,7 +98,7 @@ func tick(dt):
 	viewer.tick(dt)
 
 func titles(g):
-	return [Notes.CHAPTERS,Pest.NAMES,["蜻蜓"],Tower.MODEL,g.SKILLS][tab]
+	return [Notes.CHAPTERS,Pest.NAMES,g.Visitor.NAMES,Tower.MODEL,g.SKILLS][tab]
 
 func stats(g):
 	match tab:
@@ -107,7 +107,7 @@ func stats(g):
 			for i in g.WAVES.size():total+=g.wave_total(i)
 			return "%s难度    /    核心耐久 %d    /    本地图共 %d 个目标"%[g.LEVELS[g.difficulty],g.CORE_HP[g.difficulty],total]
 		1:return "基础生命  %d     /     基础速度  %s     /     %s"%[Pest.HEALTH[page],String.num(Pest.SPEED[page],2),"魅惑免疫" if page==Pest.QUEEN else ("魅惑 3 秒" if page in [Pest.KILLER_BEE,Pest.SCORPION] else "魅惑 6 秒")]
-		2:return "第 2 关起    /    每 %d 个敌方目标来访    /    盘旋 4 秒"%g.DRAGONFLY_INTERVAL
+		2:return "第 %d 关起    /    每 %d 个目标来访    /    停留 %d 秒"%[g.Visitor.FIRST[page],g.Visitor.INTERVAL[page],g.Visitor.STAY[page]]
 		3:
 			var rpm=str(Tower.RATES[page])
 			if Tower.STEP[page]>0:rpm="%d – %d"%[Tower.LOW[page],Tower.HIGH[page]]
@@ -201,5 +201,4 @@ func draw_index(h,col):
 		h.txt(names[i],x+48,y+34,21,h.INK if on else h.PALE,h.heavy)
 		if tab!=1:
 			var sub=Notes.HEADINGS[i][0] if tab==0 else RECORDS[tab][i][0]
-			if tab==2:sub="中立访客     /     盘旋时按 Q 结盟，绿色「友」代表捕食开始。"
 			h.txt(sub,x+48,y+76,18,h.INK if on else h.DIM)

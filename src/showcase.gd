@@ -3,6 +3,7 @@ extends SubViewport
 # The specimen has its own camera, light rig and world. Never tick a combat AI here.
 const Pest=preload("res://src/pest.gd")
 const Dragonfly=preload("res://src/dragonfly.gd")
+const SupportBug=preload("res://src/support_bug.gd")
 const Tower=preload("res://src/tower.gd")
 const F=preload("res://src/forge.gd")
 var camera=Camera3D.new()
@@ -57,7 +58,7 @@ func exhibit(group,index):
 			model.add_child(actor)
 			actor.setup(index,1.,true)
 		2:
-			actor=Dragonfly.new()
+			actor=Dragonfly.new() if index==0 else SupportBug.new(index)
 			model.add_child(actor)
 			actor.setup(Vector3.ZERO,true)
 			actor.position=Vector3.ZERO
@@ -84,7 +85,7 @@ func exhibit(group,index):
 			Pest.MITE,Pest.APHID:frame_size*=1.26
 			Pest.RAT,Pest.CATERPILLAR:frame_size*=.94
 			_:frame_size*=1.13
-	elif group==2:
+	elif group==2 and index==0:
 		model.position.y-=s.y*.2
 		frame_size*=.91
 	elif group==4:
@@ -135,8 +136,7 @@ func tick(dt):
 					actor.wings[j].rotation.z=(2*j-1)*(.18+.25*sin(actor.clock*15.))
 		2:
 			actor.age+=dt
-			for j in 4:
-				actor.wings[j].rotation.z=(-1. if j<2 else 1.)*(.06+.24*sin(actor.age*6.+(j%2)*1.21))
+			actor.animate_wings(true)
 		3:
 			for rotor in actor.rotors:rotor.rotate_object_local(Vector3.BACK,dt*.65)
 

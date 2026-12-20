@@ -2,6 +2,8 @@ extends Control
 
 const Tower=preload("res://src/tower.gd")
 const Pest=preload("res://src/pest.gd")
+const Scoring=preload("res://src/scoring.gd")
+const REWARD_COLORS=[Color("ffc14f"),Color("ff9048"),Color("dc8aff"),Color("85ceff"),Color("59f2dc")]
 const INK=Color("091620")
 const PALE=Color("f6f7ee")
 const DIM=Color("a2bcc4")
@@ -215,14 +217,22 @@ func panel():
 func result():
 	overlay(Color(.017,.047,.072,.84))
 	var win=game.mode==game.WIN
-	draw_texture_rect(emblem,Rect2(750,91,100,100),false)
-	txt("防线守住了" if win else "基地已失守",800,287,69,PALE,heavy,1)
-	txt("SECTOR  SECURED" if win else "SIGNAL  LOST",800,335,22,GOLD if win else RED,digits,1)
+	var p=game.points
+	draw_texture_rect(emblem,Rect2(758,34,84,84),false)
+	txt("防线守住了" if win else "基地已失守",800,193,64,PALE,heavy,1)
+	txt("SECTOR  SECURED" if win else "SIGNAL  LOST",800,235,21,GOLD if win else RED,digits,1)
 	for i in 4:
 		var x=320+i*320
-		txt(["防御波次","消灭害虫","玩家击杀","战斗得分"][i],x,438,21,DIM,normal,1)
-		txt([str(game.wave)+" / 6",str(game.kills),str(game.manual_kills),str(game.score)][i],x,507,56,PALE,digits,1)
-	box(239,552,1122,1,Color(DIM,.32))
+		txt(["防御波次","消灭害虫","玩家击杀","最终得分"][i],x,294,21,DIM,normal,1)
+		txt([str(game.wave)+" / 6",str(game.kills),str(game.manual_kills),str(game.score)][i],x,354,54,GOLD if i==3 else PALE,digits,1)
+	txt("战斗奖励",207,410,23,PALE,heavy)
+	txt("最高连杀  %d      单发最高  %d      战斗分  %d      通关耐久  +%d"%[p.best_streak,p.best_multi,p.combat,p.finish_bonus],1393,410,19,DIM,normal,2)
+	for i in Scoring.LABELS.size():
+		var x=207+i*240
+		slab(x,432,226,106,Color("142935"))
+		box(x,432,226,3,REWARD_COLORS[i])
+		txt(Scoring.LABELS[i],x+113,471,21,REWARD_COLORS[i],heavy,1)
+		txt("+%d"%p.bonuses[i],x+113,517,34,PALE,digits,1)
 	txt("%s        本地最高分    %06d           核心耐久    %d%%"%[game.LEVELS[game.difficulty],game.best,roundi(game.hp/game.max_hp*100.)],800,611,22,GOLD,heavy,1)
 	txt("用时  %02d:%02d      虫后召唤  %d      自爆蚁引爆  %d      小黑蚊引爆  %d 群      蚜虫被吃  %d"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated,game.midges_detonated,game.aphids_eaten],800,652,18,DIM,normal,1)
 	button(468,693,321,68,"再战一次","begin","ENTER",true)
@@ -248,11 +258,13 @@ func battle():
 	txt("剩余 %d"%count,306,69,16,PALE,normal,2)
 	bar(59,91,241,5,1.-float(count)/game.wave_total(game.wave-1),GOLD)
 	txt("%s    /    %02d:%02d"%[game.LEVELS[game.difficulty],int(game.elapsed/60),int(game.elapsed)%60],40,143,17,PALE,heavy,0,true)
-	slab(1306,31,258,84,GLASS)
-	txt("击杀",1327,65,17,DIM)
-	txt("%03d"%game.kills,1380,67,25,PALE,digits)
-	txt("%06d"%game.score,1544,71,33,GOLD,digits,2)
-	txt("F1 手册    F2 图鉴    ESC 暂停",1542,98,15,DIM,normal,2)
+	slab(1274,31,290,84,GLASS)
+	txt("击杀",1292,65,17,DIM)
+	txt("%03d"%game.kills,1339,67,25,PALE,digits)
+	txt("%06d"%game.score,1544,70,33,GOLD,digits,2)
+	txt("本关得分",1292,98,17,DIM)
+	txt("%d"%game.points.wave_points,1544,99,22,MINT,digits,2)
+	txt("F1 手册    F2 图鉴    ESC 暂停",1544,141,16,PALE,normal,2,true)
 	compass()
 	var locks={}
 	if game.selected==2:
@@ -281,12 +293,31 @@ func battle():
 	elif game.tip_t>0:center_note(game.tip,670,18)
 	if tower.slimed>0.:
 		center_note("蚜虫黏液   /   精度下降    %.1f s"%tower.slimed,579,19)
-	if game.chain>=2 and game.chain_t>0:
-		txt("× %d"%game.chain,1522,184,42,GOLD,digits,2,true)
-		txt("连续击杀",1522,212,17,PALE,heavy,2,true)
+	reward_feed()
 	status()
 	equipment(locks.size())
 	skills()
+
+func reward_feed():
+	var p=game.points
+	var y=158
+	if p.streak>0:
+		slab(1274,y,290,65,GLASS)
+		txt("× %d"%p.streak,1292,y+41,34,GOLD,digits)
+		var label="换塔连杀" if p.relay else "连杀"
+		txt("%s  +%d"%[label,p.streak_award] if p.streak>1 else "连杀就绪",1544,y+39,21,PALE,heavy,2)
+		bar(1292,y+51,252,4,p.time_left/Scoring.WINDOW,GOLD)
+		y+=72
+	for entry in p.feed:
+		var color=REWARD_COLORS[entry.kind]
+		var fade=minf(entry.ttl*3.,1.)
+		var detail="×%d"%entry.count if entry.count else ""
+		if entry.distance:detail="%d m"%entry.distance
+		slab(1274,y,290,40,Color(GLASS,fade*.78),7)
+		box(1274,y,3,40,Color(color,fade))
+		txt(Scoring.LABELS[entry.kind]+"  "+detail,1292,y+27,18,Color(color,fade),heavy)
+		txt("+%d"%entry.points,1544,y+28,23,Color(PALE,fade),digits,2)
+		y+=45
 
 func center_note(s,y,fs):
 	var w=heavy.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x+54

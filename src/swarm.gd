@@ -66,7 +66,7 @@ static func midge(g,e,dt):
 	g.resolve_midge(e,true)
 	g.fx.burst(e.position,Color("ff2953"),1.9)
 	g.sound("boom",-15.,1.6)
-	if foe:g.hurt(foe,76.,-1,false)
+	if foe:g.charmed_attack(foe,76.)
 	else:g.base_hit(Pest.DAMAGE[Pest.MIDGE])
 
 static func killer_bee(g,e,dt):

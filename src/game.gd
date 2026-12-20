@@ -8,6 +8,7 @@ const Tower=preload("res://src/tower.gd")
 const Arc=preload("res://src/flight.gd")
 const FX=preload("res://src/effects.gd")
 const Hud=preload("res://src/hud.gd")
+const Scoring=preload("res://src/scoring.gd")
 enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST, STAGES }
 const CORE_HP=[1800.,2000.,900.]
 const WAVES=[90,114,144,168,192,216]
@@ -81,7 +82,9 @@ var recoil=0.
 var shake=0.
 var hit_time=0.
 var damage_time=0.
-var score=0
+var points=Scoring.new()
+var score:
+	get:return points.combat+points.finish_bonus
 var best=0
 var kills=0
 var manual_kills=0
@@ -111,8 +114,6 @@ var bot
 var map_id=0
 var mouse_sway=Vector2.ZERO
 var last_source=-1
-var chain=0
-var chain_t=0.
 
 func _ready():
 	randomize()
@@ -327,7 +328,8 @@ func save_wave():
 	var section=str(difficulty)
 	progress.set_value(section,"cleared",maxi(completed(),wave))
 	progress.set_value(section,"checkpoint",{
-		"wave":wave,"map":map_id,"hp":hp,"score":score,"kills":kills,
+		"wave":wave,"map":map_id,"hp":hp,"score":points.combat,"kills":kills,
+		"rewards":points.snapshot(),
 		"manual":manual_kills,"elapsed":elapsed,"summoned":summoned,
 		"detonated":detonated,"midges":midges_detonated,"intercepted":intercepted,
 		"dragonfly_meter":dragonfly_meter,"aphids_eaten":aphids_eaten
@@ -351,7 +353,8 @@ func begin(first=1,saved={}):
 	elapsed=saved.get("elapsed",0.)
 	kills=saved.get("kills",0)
 	manual_kills=saved.get("manual",0)
-	score=saved.get("score",0)
+	points=Scoring.new()
+	points.restore(saved)
 	summoned=saved.get("summoned",0)
 	detonated=saved.get("detonated",0)
 	midges_detonated=saved.get("midges",0)
@@ -367,8 +370,6 @@ func begin(first=1,saved={}):
 	hit_time=0
 	damage_time=0
 	tip_t=0
-	chain=0
-	chain_t=0
 	cds=[0.,0.,0.]
 	heading=0
 	pitch=-.168
@@ -404,6 +405,7 @@ func cooldown_for(i):
 
 func start_wave():
 	wave+=1
+	points.begin_wave()
 	remaining=WAVES[wave-1]
 	base_spawned=0
 	aphids_spawned=0
@@ -424,7 +426,7 @@ func finish(win):
 	mode=WIN if win else LOST
 	set_control(false)
 	sound("win" if win else "lost",-5.)
-	if win: score+=roundi(hp*2.)
+	if win:points.finish_bonus=roundi(hp*2.)
 	best=maxi(score,best)
 	save_settings()
 
@@ -654,8 +656,7 @@ func _process(delta):
 
 func tick(dt):
 	elapsed+=dt
-	chain_t-=dt
-	if chain_t<=0:chain=0
+	points.tick(dt)
 	recoil=move_toward(recoil,0.,dt*.12)
 	shake=move_toward(shake,0.,dt*.088)
 	hit_time-=dt
@@ -1140,11 +1141,11 @@ func intercept(spike):
 	if spike.dead:return
 	spike.deactivate()
 	intercepted+=1
-	score+=25
+	points.earn(Scoring.INTERCEPT)
 	hit_time=.2
 	fx.burst(spike.position,FX.ICE,1.6)
 	sound("ping",-9.,1.43)
-	notice("毒刺击落   +25" if spike.kind==Arc.GUIDED else "飞刺击落   +25",.79)
+	notice(("毒刺击落" if spike.kind==Arc.GUIDED else "飞刺击落")+"   +%d"%Scoring.INTERCEPT,.79)
 
 func can_hit(e,manual):
 	if not is_instance_valid(e):return false
@@ -1194,7 +1195,7 @@ func start_burst(f,target):
 	if target:
 		f.position=Geometry3D.get_closest_point_to_segment(target.position,f.previous,f.position)
 		f.burst_hits[target.get_instance_id()]=true
-		hurt(target,f.power,f.owner,f.manual)
+		shot_damage(target,f,f.power)
 	fx.fragment_cloud(f.position,f.r,Arc.BURST_TIME,f.manual)
 	expand_burst(f,0.)
 
@@ -1212,7 +1213,7 @@ func expand_burst(f,dt):
 		f.burst_hits[e.get_instance_id()]=true
 		var scale_factor=lerpf(.76,.32,d/f.r)
 		if e.kind==Pest.MIDGE:scale_factor=maxf(scale_factor,.41)
-		hurt(e,f.power*scale_factor,f.owner,f.manual)
+		shot_damage(e,f,f.power*scale_factor)
 	if f.manual:
 		clear_spines(f.position,radius,f)
 		if f.burst_hits.size()>=2 and (burst_timer<=0. or f.burst_hits.size()>=burst_count):
@@ -1239,11 +1240,11 @@ func guide_missile(f):
 	f.curve*=.4
 
 func missile_impact(f,target):
-	if target:hurt(target,f.power,f.owner,f.player_launched)
+	if target:shot_damage(target,f,f.power)
 	for e in attackables(f.player_launched):
 		if e==target or not can_hit(e,f.player_launched if e is Dragonfly else f.manual):continue
 		var d=blast_distance(e,f.position)
-		if d<f.r:hurt(e,f.power*Tower.SEEKER_SPLASH*(1.-d/f.r),f.owner,f.player_launched)
+		if d<f.r:shot_damage(e,f,f.power*Tower.SEEKER_SPLASH*(1.-d/f.r))
 	fx.burst(f.position,f.color,f.r*.81)
 
 func molten_contact(f):
@@ -1306,13 +1307,14 @@ func move_flights(dt):
 					start_burst(f,target)
 				Arc.STREAM:
 					fx.impact(f.position,f.color,.71 if target else .42)
-					if target:hurt(target,f.power,f.owner,f.manual)
+					if target:shot_damage(target,f,f.power)
 				Arc.HEX:
 					if hex_target_valid(f) and f.follow.position.distance_to(f.position)<f.follow.radius+1.:
-						hurt(f.follow,f.power,-1,false,f.hostile)
+						if f.hostile:hurt(f.follow,f.power,-1,false,true)
+						else:charmed_attack(f.follow,f.power)
 					fx.impact(f.position,FX.MAGIC,1.24)
 				_:
-					blast(f.position,f.r,f.power,f.owner,f.manual)
+					blast(f,target)
 		f.draw_trail(fx)
 	for i in range(flights.size()-1,-1,-1):
 		var f=flights[i]
@@ -1368,14 +1370,19 @@ func blast_distance(e,p):
 	for seg in e.segments:d=minf(d,p.distance_to(seg.global_position)-seg.scale.x*Pest.BODY_SCALE)
 	return maxf(d,0.)
 
-func blast(p,r,power,owner,manual):
-	if manual:clear_spines(p,r)
-	for e in attackables(manual):
-		if not can_hit(e,manual):continue
+func blast(f,direct):
+	var p=f.position
+	var r=f.r
+	if f.manual:clear_spines(p,r)
+	for e in attackables(f.manual):
+		if not can_hit(e,f.manual):continue
 		var d=blast_distance(e,p)
-		if d<=r: hurt(e,power*(1.-.58*d/r),owner,manual)
+		if d>r:continue
+		if e==direct and e is Pest and f.manual and f.kind==Arc.HEAVY:
+			points.cannon_hit(e)
+		shot_damage(e,f,f.power*(1.-.58*d/r))
 	fx.burst(p,FX.FIRE,r*.81)
-	if r>4 or owner<0:
+	if r>4 or f.owner<0:
 		shake=maxf(shake,minf(r*.0014,.022))
 		sound("boom",-6. if r>10 else -13.,randf_range(.78,1.14))
 
@@ -1395,7 +1402,15 @@ func capture_prey(e):
 	bugs.erase(e)
 	hurt(e,e.hp,-1,false,false,true)
 
-func hurt(e,power,owner,manual=true,allow_charmed=false,captured=false):
+func charmed_attack(e,power):
+	if e.dead or e.charmed>0.:return
+	points.charm_damage(minf(e.hp,power))
+	hurt(e,power,-1,false)
+
+func shot_damage(e,f,power):
+	hurt(e,power,f.owner,f.player_launched,false,false,f)
+
+func hurt(e,power,owner,manual=true,allow_charmed=false,captured=false,shot=null):
 	if e is Dragonfly:
 		if manual and e.state!=Dragonfly.EXIT:e.depart()
 		return
@@ -1414,15 +1429,13 @@ func hurt(e,power,owner,manual=true,allow_charmed=false,captured=false):
 		if owner>=0:towers[owner].kills+=1
 		last_source=owner
 		kills+=1
+		points.kill(e,manual,shot)
 		if manual:
 			manual_kills+=1
-			chain+=1
-			chain_t=2.48
 			hit_time=.235
 			if chime_t<=0:
 				chime_t=.09
-				sound("ping",-16.,1.+minf(.7,chain*.048))
-		score+=Pest.SCORE[e.kind]+(mini(chain,10)*5 if manual else 0)
+				sound("ping",-16.,1.+minf(.7,points.streak*.048))
 		if captured:return
 		if e.kind==Pest.ANT:
 			Swarm.ant_burst(self,e,true)

@@ -25,6 +25,7 @@ var owner
 var follow
 var redirected=false
 var player_launched=false
+var scored_kills=0
 var manual
 var dead=false
 var curve=0.
@@ -50,6 +51,7 @@ func _init(type,start,end,seconds,strength,area,source,lock,is_player):
 	owner=source
 	follow=lock
 	manual=is_player
+	player_launched=is_player
 	color=Color(COLOR[kind])
 	if kind==SEEKER:curve=randf_range(-2.4,2.4)
 

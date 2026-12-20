@@ -28,6 +28,7 @@ func run():
 	print("map=",g.map_id,"  seed=",custom_seed,"  cruise=",cruise,"  support=",support)
 	var step=.05
 	var last_wave=0
+	var sampled=false
 	for i in 15200:
 		if g.mode!=g.PLAY:break
 		if not cruise:autoplay(g)
@@ -41,10 +42,15 @@ func run():
 		g.tick(step)
 		if g.wave!=last_wave:
 			last_wave=g.wave
-			print("wave ",g.wave,"  core ",snappedf(g.hp,1.),"  kills ",g.kills,"  seconds ",snappedf(g.elapsed,.01))
+			sampled=false
+			print("wave ",g.wave,"  core ",snappedf(g.hp,1.),"  kills ",g.kills,"  seconds ",snappedf(g.elapsed,.01),"  combat ",g.points.combat)
+		if not sampled and i%5==0 and g.remaining_units()<=g.wave_total(g.wave-1)*.65:
+			sampled=true
+			print("wave ",g.wave,"  35% cleared, wave score ",g.points.wave_points)
 		if i%200==0:await get_tree().process_frame
 	var result="WIN" if g.mode==g.WIN else ("LOST" if g.mode==g.LOST else "TIMEOUT")
 	print("----- balance run [",g.LEVELS[g.difficulty],"] ",result," -----")
+	print("combat=",g.points.combat,"  final=",g.score,"  rewards=",g.points.snapshot())
 	print("wave=",g.wave,"/6  core=",snappedf(g.hp,1.),"/",g.max_hp,"  kills=",g.kills,"  detonated=",g.detonated,"  midges=",g.midges_detonated,"  eaten=",g.aphids_eaten,"  summoned=",g.summoned,"  seconds=",snappedf(g.elapsed,.1))
 	g.shutdown(0)
 

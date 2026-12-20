@@ -13,6 +13,7 @@ const SEEKER_DAMAGE=84.
 const SEEKER_RADIUS=1.2
 const SEEKER_SPLASH=.2
 const SEEKER_REACQUIRE=16.
+const SEEKER_FOCUS=1./15. # Radius as a fraction of the visible screen height.
 const BURST_RADIUS=5.4
 const BURST_SPINE_RADIUS=1.6
 const HEAVY_RADIUS=5.1
@@ -26,7 +27,13 @@ const EASY_COOLING=.7
 const HUES=["47edff","ffaf42","90f682","ff6355"]
 const STATIONS=[-2.55,2.55,7.65,-7.65]
 var idx=0
-var rate=0
+var overdrive=false
+var rate=0:
+	get:
+		if overdrive:
+			if idx==1:return roundi(RATES[1]*1.5)
+			if STEP[idx]>0:return HIGH[idx]
+		return rate
 var heat=0.
 var delay=0.
 var locked=0.
@@ -204,14 +211,27 @@ func spread_point(muzzle,point):
 	return point+F.along(aim)*Vector3(cos(angle)*radius,0,sin(angle)*radius)
 
 func change(step):
+	if overdrive:return
 	rate=clampi(rate+step*STEP[idx],LOW[idx],HIGH[idx])
+
+func set_overdrive(active):
+	if overdrive==active:return
+	var old_rate=firing_rate()
+	overdrive=active
+	# Keep progress through the current reload and the AI cannon's firing cycle.
+	if delay>0.:delay*=old_rate/firing_rate()
+	if idx==1:auto_rest*=old_rate/firing_rate()
+	if active:
+		heat=0.
+		locked=0.
 
 func discharge(auto_fire):
 	delay+=60./firing_rate()
-	if free_shot and not auto_fire:
-		free_shot=false
-		swap_cd=5.
-	else:heat=minf(1,heat+HEAT[idx]*heat_factor)
+	if not overdrive:
+		if free_shot and not auto_fire:
+			free_shot=false
+			swap_cd=5.
+		else:heat=minf(1,heat+HEAT[idx]*heat_factor)
 	if heat>=.999: locked=2.25*heat_factor
 	kick=[.67,1.,.5,.19][idx]
 	side=-side
@@ -221,5 +241,6 @@ func discharge(auto_fire):
 		sequence+=1
 		if sequence>=[5,1,4,32][idx]:
 			auto_rest=[.96,1.98,.91,1.42][idx]
+			if idx==1 and overdrive:auto_rest/=1.5
 			sequence=0
 	return hull.global_transform * Vector3((.67 if idx!=2 else .73)*side,-.65,-3.81 if idx!=2 else -3.14)

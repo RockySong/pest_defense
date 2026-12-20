@@ -9,8 +9,19 @@ const TABS=["作战手册","害虫","NPC","炮塔","技能"]
 const CODES=["FIELD MANUAL","HOSTILE","VISITOR","TURRET","SUPPORT"]
 const COLORS=["ffc14f","58efdb","a4ef83","ffb757","d5a8ff"]
 const RECORDS=[Notes.GUIDE,Notes.PESTS,Notes.NPC,Notes.TOWERS,Notes.SKILLS]
+# Atlas slots only. Each row is a threat tier, ground before air.
+const PEST_ORDER=[
+	Pest.APHID,Pest.MIDGE,
+	Pest.MITE,Pest.ANT,Pest.HORNET,
+	Pest.ROACH,Pest.MOSQUITO,Pest.LOCUST,Pest.SPITTER,
+	Pest.RAT,Pest.CATERPILLAR,Pest.BEETLE,Pest.MOTH,
+	Pest.SCORPION,Pest.KILLER_BEE,
+	Pest.QUEEN,
+]
+var pest_titles=PEST_ORDER.map(func(kind):return Pest.NAMES[kind])
 var tab=0
 var page=0
+var entry=0
 var viewer
 var glow
 var wrapped=[]
@@ -39,11 +50,12 @@ func close():
 func select(group,index):
 	tab=group
 	page=posmod(index,RECORDS[tab].size())
-	var demo=Notes.DEMOS[page] if tab==0 else [tab,page]
+	entry=PEST_ORDER[page] if tab==1 else page
+	var demo=Notes.DEMOS[page] if tab==0 else [tab,entry]
 	viewer.exhibit(demo[0],demo[1])
 	var h=get_parent()
 	wrapped.clear()
-	for s in RECORDS[tab][page].slice(-3):
+	for s in RECORDS[tab][entry].slice(-3):
 		wrapped.append(wrap_text(h.normal,s))
 	h.buttons.clear()
 
@@ -98,7 +110,7 @@ func tick(dt):
 	viewer.tick(dt)
 
 func titles(g):
-	return [Notes.CHAPTERS,Pest.NAMES,g.Visitor.NAMES,Tower.MODEL,g.SKILLS][tab]
+	return [Notes.CHAPTERS,pest_titles,g.Visitor.NAMES,Tower.MODEL,g.SKILLS][tab]
 
 func stats(g):
 	match tab:
@@ -106,7 +118,7 @@ func stats(g):
 			var total=0
 			for i in g.WAVES.size():total+=g.wave_total(i)
 			return "%s难度    /    核心耐久 %d    /    本地图共 %d 个目标"%[g.LEVELS[g.difficulty],g.CORE_HP[g.difficulty],total]
-		1:return "基础生命  %d     /     基础速度  %s     /     %s"%[Pest.HEALTH[page],String.num(Pest.SPEED[page],2),"魅惑免疫" if page==Pest.QUEEN else ("魅惑 3 秒" if page in [Pest.KILLER_BEE,Pest.SCORPION] else "魅惑 6 秒")]
+		1:return "基础生命  %d     /     基础速度  %s     /     %s"%[Pest.HEALTH[entry],String.num(Pest.SPEED[entry],2),"魅惑免疫" if entry in Pest.CHARM_IMMUNE else ("魅惑 3 秒" if entry in [Pest.KILLER_BEE,Pest.SCORPION] else "魅惑 6 秒")]
 		2:return "第 %d 关起    /    每 %d 个目标来访    /    停留 %d 秒"%[g.Visitor.FIRST[page],g.Visitor.INTERVAL[page],g.Visitor.STAY[page]]
 		3:
 			var rpm=str(Tower.RATES[page])
@@ -162,7 +174,7 @@ func draw_stage(h,col):
 	chip(h,Rect2(723,600,153,46),"重置视角   R","reset",col)
 
 func draw_notes(h,col):
-	var data=RECORDS[tab][page]
+	var data=RECORDS[tab][entry]
 	var names=titles(h.game)
 	var role="值班指南" if tab==0 else data[0]
 	h.txt("%s    /    %s"%[TABS[tab],role],926,149,20,col,h.heavy)

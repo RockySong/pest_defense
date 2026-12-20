@@ -124,7 +124,7 @@ func discharge(g):
 		var chosen=null
 		var best=INF
 		for e in g.bugs:
-			if e.dead or e.charmed>0. or e in struck:continue
+			if not g.can_hit(e,false) or e in struck:continue
 			var d=e.position.distance_to(origin)
 			if d>(12. if hop==0 else 8.):continue
 			var rank=d+(15. if e.stunned>0 else 0.)

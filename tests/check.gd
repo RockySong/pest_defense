@@ -1,9 +1,14 @@
 extends Node
-# Headless balance run: -- --verify [--easy|--hard] [--map=SEED] [--cruise|--support]
+# Headless balance run: -- --verify [--easy|--hard] [--map=SEED] [--cruise|--support] [--bounty=repair|fire|score|buy]
 # 记录得分采样、改装、来访结盟和通关状态，供调数值参考。
 # 旧的机制/数值断言测试保留在 git 历史提交 883d630 中。
 var game
 var allies=[0,0,0]
+const POLICIES=["repair","fire","score","buy"]
+var choices=[0,0,0,0]
+var bought=0
+var largest_purchase=0
+var repair_granted=0.
 
 func start(g):
 	game=g
@@ -14,16 +19,26 @@ func run():
 	if "--easy" in OS.get_cmdline_user_args():g.difficulty=0
 	elif "--hard" in OS.get_cmdline_user_args():g.difficulty=2
 	var custom_seed=13855
+	var policy=-1
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--map="):
 			custom_seed=arg.trim_prefix("--map=").to_int()
 			g.set_map(custom_seed)
+		if arg.begins_with("--bounty="):
+			policy=POLICIES.find(arg.trim_prefix("--bounty="))
+			if policy<0:
+				push_error("Unknown bounty policy")
+				g.shutdown(1)
+				return
 	g.set_process(false)
 	seed(custom_seed)
 	g.begin()
+	g.bounty.rng.seed=custom_seed
 	var support="--support" in OS.get_cmdline_user_args()
 	var cruise=support or "--cruise" in OS.get_cmdline_user_args()
 	var upgrades=not "--no-perks" in OS.get_cmdline_user_args()
+	if policy<0:policy=g.Bounty.OVERDRIVE if cruise else g.Bounty.MULTIPLIER
+	var lowest=g.hp
 	if cruise:
 		g.switch_to(2)
 		g.firing=true
@@ -32,6 +47,9 @@ func run():
 	var last_wave=0
 	var sample=30
 	for i in 32000:
+		while g.mode==g.BOUNTY:
+			claim_bounty(g,policy)
+			if cruise:g.firing=true
 		if g.mode!=g.PLAY:break
 		if upgrades and g.perks.pending():
 			g.perks.draw()
@@ -53,6 +71,7 @@ func run():
 				g.update_camera(0.)
 				use_skill(g,target)
 		g.tick(step)
+		lowest=minf(lowest,g.hp)
 		if g.wave!=last_wave:
 			last_wave=g.wave
 			sample=30
@@ -66,7 +85,23 @@ func run():
 	print("cards=",g.perks.owned," allies=",allies)
 	print("combat=",g.points.combat,"  final=",g.score,"  rewards=",g.points.snapshot())
 	print("wave=",g.wave,"/6  core=",snappedf(g.hp,1.),"/",g.max_hp,"  kills=",g.kills,"  detonated=",g.detonated,"  midges=",g.midges_detonated,"  eaten=",g.aphids_eaten,"  summoned=",g.summoned,"  seconds=",snappedf(g.elapsed,.1))
+	print("BALANCE ",JSON.stringify({"policy":POLICIES[policy],"map":g.map_id,"level":g.difficulty,"result":result,"wave":g.wave,"hp":g.hp,"min_hp":lowest,"score":g.score,"claims":choices,"purchased":bought,"max_purchase":largest_purchase,"repair_granted":repair_granted,"elapsed":snappedf(g.elapsed,.1)}))
 	g.shutdown(0)
+
+func claim_bounty(g,policy):
+	# Fall back to points if the core is full or funds are insufficient.
+	var choice=policy
+	if choice==g.Bounty.REPAIR and g.bounty.capacity(g)<=0.:choice=g.Bounty.MULTIPLIER
+	if choice==g.Bounty.EXCHANGE and g.bounty.affordable(g)==0:choice=g.Bounty.MULTIPLIER
+	var target=maxf(g.hp,g.bounty.repair_target)
+	g.bounty_action("award"+str(choice))
+	if choice==g.Bounty.EXCHANGE:
+		bought+=g.bounty.buying
+		largest_purchase=maxi(largest_purchase,g.bounty.buying)
+		g.bounty_action("confirm")
+	elif choice==g.Bounty.REPAIR:
+		repair_granted+=g.bounty.repair_target-target
+	choices[choice]+=1
 
 func recruit(g):
 	if g.cds[0]>0. or g.intermission>0.:return

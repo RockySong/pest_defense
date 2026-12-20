@@ -39,14 +39,9 @@ static func guided_sting(g,origin):
 	g.fx.impact(origin,FX.MAGIC,2.45)
 	g.sound("swish",-7.,.73)
 
-# Each midge has its own phase, panel and approach path. Even under a spell
-# it must physically reach its victim, and never shoots a HEX bolt.
+# Midges ignore both sides of a charm fight and only ram the core.
 static func midge(g,e,dt):
-	e.charmed=maxf(0.,e.charmed-dt)
-	var foe=g.closest(e.position) if e.charmed>0. else null
-	if e.charmed>0. and not foe:return
-	var dest=foe.position if foe else e.target
-	var delta=dest-e.position
+	var delta=e.target-e.position
 	var d=delta.length()
 	var t=e.clock+e.phase
 	var steer=clampf((d-2.)/14.,0.,1.)
@@ -61,13 +56,12 @@ static func midge(g,e,dt):
 	e.thorax.rotation.z=-lateral*.44
 	e.thorax.rotation.x=-asin(clampf(dir.y,-1.,1.))
 	if d<14.:g.fx.beam(e.last_position,e.position,Color("ff255f"),.038,.15,.58)
-	if d>(foe.radius+.46 if foe else .88):return
+	if d>.88:return
 	e.dead=true
 	g.resolve_midge(e,true)
 	g.fx.burst(e.position,Color("ff2953"),1.9)
 	g.sound("boom",-15.,1.6)
-	if foe:g.charmed_attack(foe,76.)
-	else:g.base_hit(Pest.DAMAGE[Pest.MIDGE])
+	g.base_hit(Pest.DAMAGE[Pest.MIDGE])
 
 static func killer_bee(g,e,dt):
 	e.stinger_timer-=dt
@@ -149,7 +143,7 @@ static func try_feed(g,aphid,dt):
 	var eater=null
 	var nearest=3.6
 	for e in g.bugs:
-		if e.dead or e.kind==Pest.APHID or e.charmed>0. or e.hp>=e.max_hp:continue
+		if e.dead or e.kind==Pest.APHID or e.charmed>0. or e.feign_left>0. or e.hp>=e.max_hp:continue
 		var distance=e.position.distance_to(aphid.position)-e.radius
 		if distance<nearest:
 			nearest=distance

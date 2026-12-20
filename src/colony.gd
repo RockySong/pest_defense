@@ -10,6 +10,64 @@ const CHITIN=Color("40306b")
 const TAIL_PATH=[Vector3.ZERO,Vector3(0,.3,-.71),Vector3(0,.86,-1.13),Vector3(0,1.63,-1.22),Vector3(0,2.29,-.85),Vector3(0,2.75,-.18),Vector3(0,2.82,.6),Vector3(0,2.53,1.34)]
 const STING=Vector3(0,1.75,1.95)
 
+const UMBER=Color("391722")
+const COPPER=Color("af4821")
+const HONEY=Color("ffac45")
+
+static func roach(g):
+	# A flattened abdomen with exposed ventral plates when it rolls over.
+	g.egg(Vector3(0,0,-.23),Vector3(.79,.4,1.39),UMBER,4,Basis.IDENTITY,18)
+	for j in 8:
+		var z=.58-.265*j
+		var w=.76*sqrt(1.-pow((z+.23)/1.46,2.))
+		g.egg(Vector3(0,-.13,z),Vector3(w,.41*w,.19),COPPER if j%2 else Color("e78336"),4,Basis.IDENTITY,12)
+		g.egg(Vector3(0,-.16-.38*w,z),Vector3(.14,.036,.07),UMBER)
+	g.egg(Vector3(0,.01,1.11),Vector3(.51,.38,.47),UMBER,4,Basis.IDENTITY,14)
+	g.egg(Vector3(0,.21,.79),Vector3(.74,.31,.65),HONEY,4,Basis.IDENTITY,18)
+	g.egg(Vector3(0,.26,.78),Vector3(.68,.32,.57),Color("572330"),4,Basis.IDENTITY,18)
+	for s in [-1,1]:
+		# Paired lacquered forewings with raised veins and a bright collar.
+		var rot=Basis(Vector3.RIGHT,-.115)*Basis(Vector3.BACK,-s*.29)
+		g.egg(Vector3(.36*s,.25,-.48),Vector3(.405,.19,1.19),Color("812923"),4,rot,18)
+		for i in 4:
+			var rib=Vector3.ZERO
+			for j in 9:
+				var z=.75-j*.2
+				var x=(i-1.5)*.52*sqrt(1.-z*z)
+				var y=sqrt(maxf(0.,1.-z*z-x*x))
+				var point=Vector3(.36*s,.25,-.48)+rot*Vector3(.405*x*s,.19*y,1.19*z)
+				if j>0:g.rod(rib,point,.014,COPPER,4,5)
+				rib=point
+		g.egg(Vector3(s*.24,.545,.8),Vector3(.077,.04,.325),HONEY,4,Basis(Vector3.UP,s*.16))
+		g.tube(Vector3(.32*s,0,-1.34),Vector3(.57*s,.17,-1.91),.115,.004,UMBER,4)
+		g.egg(Vector3(.36*s,.11,1.39),Vector3(.19,.16,.155),DARK)
+		g.egg(Vector3(.37*s,.135,1.48),Vector3(.145,.119,.108),Color("ff3514"),2)
+		var fang=Vector3(.37*s,-.29,1.72)
+		g.tube(Vector3(.29*s,-.09,1.32),fang,.17,.085,COPPER,4)
+		g.tube(fang,Vector3(.08*s,-.19,1.87),.091,.003,CREAM,4)
+
+static func roach_feeler(g,s):
+	var a=Vector3.ZERO
+	for j in 12:
+		var u=(j+1)/12.
+		var b=Vector3(s*(1.32*u+.14*sin(u*PI)),1.03*sin(2.48*u),1.42*u)
+		g.tube(a,b,.049-.028*u,.044-.029*u,HONEY if j%3==0 else UMBER,4,6)
+		a=b
+
+static func roach_leg(g,i):
+	var s=1 if i%2 else -1
+	var row=floori(i/2.)
+	var a=Vector3(.41*s,-.18,.6-.56*row)
+	var knee=Vector3(s*(1.05+.1*row),.08,.82-.86*row)
+	var foot=Vector3(s*(1.2+.19*row),-.56,1.35-1.48*row)
+	g.tube(a,knee,.16,.105,COPPER,4)
+	g.egg(knee,Vector3.ONE*.12,HONEY)
+	g.tube(knee,foot,.094,.042,UMBER,4)
+	for j in 4:
+		var p=knee.lerp(foot,.18+j*.18)
+		g.tube(p,p+Vector3(.17*s,.04,-.13),.043,.002,COPPER,4,5)
+	g.tube(foot,foot+Vector3(.17*s,-.035,.14-.19*row),.049,.004,CREAM,4)
+
 static func aphid(g):
 	var pear=Color("91ca42")
 	var leaf=Color("34714e")

@@ -14,7 +14,10 @@ const FX=preload("res://src/effects.gd")
 const Hud=preload("res://src/hud.gd")
 const Scoring=preload("res://src/scoring.gd")
 const PerkRun=preload("res://src/perk_run.gd")
-enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST, STAGES, PERKS }
+const Bounty=preload("res://src/bounty.gd")
+enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST, STAGES, PERKS, BOUNTY, AUDIO }
+var bounty=Bounty.new()
+var bounty_ready_at=0.
 var perks=PerkRun.new()
 var before_perks=PLAY
 const CORE_HP=[1800.,2000.,900.]
@@ -106,7 +109,9 @@ var hp=CORE_HP[1]
 var burst_count=0
 var burst_timer=0.
 var cds=[0.,0.,0.]
-var music
+var music=preload("res://src/music.gd").new()
+var mix=preload("res://src/audio_mix.gd").new()
+var audio_menu=preload("res://src/audio_menu.gd").new()
 var motor
 var channels=[]
 var snd={}
@@ -160,6 +165,7 @@ func load_settings():
 		best=prefs.get_value("game","best",0)
 		difficulty=clampi(prefs.get_value("game","difficulty",1),0,2)
 		muted=prefs.get_value("game","muted",false)
+		mix.read(prefs)
 		quality=prefs.get_value("game","quality",1)
 		sensitivity=prefs.get_value("game","sense",1.)
 
@@ -169,25 +175,25 @@ func save_settings():
 	c.set_value("game","best",best)
 	c.set_value("game","difficulty",difficulty)
 	c.set_value("game","muted",muted)
+	mix.write(c)
 	c.set_value("game","quality",quality)
 	c.set_value("game","sense",sensitivity)
 	c.save("user://settings.cfg")
 
 func create_audio():
-	for sound in ["ahead","nova","viper","swish","acid","air","boom","charm","lost","ping","pop","switch","warn","wave","win"]:
+	add_child(mix)
+	for sound in ["ahead","nova","viper","swish","acid","air","boom","charm","ping","pop","warn","wave"]:
 		snd[sound]=load("res://sound/"+sound+".wav")
 	for i in 24:
 		var ch=AudioStreamPlayer.new()
+		ch.bus=mix.BUSES[mix.BATTLE]
 		add_child(ch)
 		channels.append(ch)
-	music=AudioStreamPlayer.new()
-	music.stream=load("res://sound/valley.ogg")
-	music.stream.loop=true
 	add_child(music)
-	music.volume_db=-14
+	for deck in music.decks:deck.bus=mix.BUSES[mix.MUSIC]
 	if DisplayServer.get_name()!="headless":
-		music.play()
 		motor=AudioStreamPlayer.new()
+		motor.bus=mix.BUSES[mix.BATTLE]
 		motor.stream=rotor_loop()
 		add_child(motor)
 	AudioServer.set_bus_mute(0,muted)
@@ -304,6 +310,7 @@ func make_pest(k,p,factor=1.):
 	return e
 
 func to_menu():
+	mix.clear_alerts()
 	clear_battle()
 	mode=TITLE
 	set_control(false)
@@ -325,7 +332,7 @@ func to_menu():
 		e.scale*=data[3]
 		e.target=e.position
 		display.append(e)
-	music.volume_db=-12
+	music.menu()
 	tip_t=0
 
 func completed():
@@ -338,6 +345,7 @@ func checkpoint():
 func wave_snapshot():
 	return {
 		"perks":perks.snapshot(),
+		"bounty":bounty.snapshot(),
 		"wave":wave,"map":map_id,"hp":hp,"score":points.combat,"kills":kills,
 		"rewards":points.snapshot(),
 		"manual":manual_kills,"elapsed":elapsed,"summoned":summoned,
@@ -362,6 +370,7 @@ func continue_wave():
 	begin(saved.wave+1,saved)
 
 func begin(first=1,saved={}):
+	mix.clear_alerts()
 	clear_battle()
 	opening_wave=first
 	opening_checkpoint=saved.duplicate(true)
@@ -400,6 +409,7 @@ func begin(first=1,saved={}):
 		t.shots=0
 		t.kills=0
 		t.sequence=0
+		t.overdrive=false
 		t.rate=Tower.RATES[t.idx]
 		t.heat=0.
 		t.delay=0.
@@ -416,11 +426,12 @@ func begin(first=1,saved={}):
 		t.swap_cd=0.
 		t.spread=0.
 		t.rotation=Vector3(-.16,0,0)
+	bounty=Bounty.new()
+	bounty.restore(self,saved.get("bounty",{}))
 	mode=PLAY
 	set_control(true)
 	update_camera(.01)
 	start_wave()
-	music.volume_db=-16
 	if perks.pending()>0 and not probe:open_perks()
 
 func cooldown_for(i):
@@ -442,18 +453,21 @@ func start_wave():
 	plan_groups(Pest.ANT,1 if wave<=3 else 2,.87)
 	plan_groups(Pest.KILLER_BEE,wave-1,.55)
 	plan_groups(Pest.SCORPION,[0,1,1,1,2,2][wave-1],.74)
+	plan_groups(Pest.ROACH,[0,4,6,8,10,12][wave-1],.42)
 	special_groups.sort_custom(func(a,b):return a.at<b.at)
 	spawn_t=.15
 	intermission=0.
 	banner="第 %02d 波    /    %s"%[wave,WAVE_NAMES[wave-1]]
 	banner_t=2.55
-	sound("wave",-9.,1.+.035*wave)
+	# The queen leads the first group in wave six. Let her cue open the wave.
+	if wave<WAVES.size():music.battle(wave)
 
 func finish(win):
+	mix.clear_alerts()
 	mode=WIN if win else LOST
 	set_control(false)
-	sound("win" if win else "lost",-5.)
-	if win:points.finish_bonus=roundi(hp*2.)
+	music.result(win)
+	if win:points.finish_bonus=roundi(hp*2.*points.factor())
 	best=maxi(score,best)
 	save_settings()
 
@@ -468,34 +482,90 @@ func set_control(capture):
 func pause():
 	mode=PAUSE
 	set_control(false)
-	music.volume_db=-24.
+	music.duck(true)
 
 func resume():
 	mode=PLAY
 	set_control(true)
-	music.volume_db=-16.
+	music.duck(false)
+
+func open_bounty():
+	mode=BOUNTY
+	hud.buttons.clear()
+	# Avoid treating a last-second tower switch or burst click as a selection.
+	bounty_ready_at=timer+.24
+	set_control(false)
+	music.duck(true)
+	mix.alert("elite_reward")
+
+func bounty_action(action):
+	if mode!=BOUNTY or (not probe and timer<bounty_ready_at):return
+	var choice=-1
+	if bounty.buying>0:
+		match action:
+			"cancel":bounty.buying=0
+			"max":bounty.buying=bounty.affordable(self)
+			"confirm":choice=Bounty.EXCHANGE
+			_:
+				if action.begins_with("delta"):
+					bounty.buying=clampi(bounty.buying+int(action.substr(5)),1,bounty.affordable(self))
+	elif action in ["award0","award1","award2","award3"]:
+		choice=int(action.right(1))
+		if choice==Bounty.EXCHANGE:
+			bounty.buying=bounty.affordable(self)
+			choice=-1
+	hud.buttons.clear()
+	if choice<0:return
+	var result=bounty.claim(self,choice)
+	if result=="":return
+	mix.cue("ui_apply")
+	notice(result,2.6)
+	if bounty.pending.is_empty():resume()
+	else:open_bounty()
+
+func bounty_input(event):
+	if event is InputEventKey and event.pressed:
+		var k=event.physical_keycode
+		if bounty.buying>0:
+			match k:
+				KEY_LEFT,KEY_DOWN:bounty_action("delta-1")
+				KEY_RIGHT,KEY_UP:bounty_action("delta1")
+				KEY_END:bounty_action("max")
+				KEY_ESCAPE:bounty_action("cancel")
+				KEY_ENTER,KEY_KP_ENTER:
+					if not event.echo:bounty_action("confirm")
+		elif not event.echo and k>=KEY_1 and k<=KEY_4:
+			bounty_action("award"+str(k-KEY_1))
+	elif event is InputEventMouseButton and event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_LEFT:hud.click_at(event.position)
+			MOUSE_BUTTON_WHEEL_UP:bounty_action("delta1")
+			MOUSE_BUTTON_WHEEL_DOWN:bounty_action("delta-1")
 
 func open_perks():
 	if mode not in [PLAY,PAUSE]:return
+	mix.cue("ui_open")
 	before_perks=mode
 	perks.draw()
 	if intermission>0. and perks.pending()>0:save_wave()
 	mode=PERKS
 	hud.buttons.clear()
 	set_control(false)
-	music.volume_db=-24.
+	music.duck(true)
 
 func perk_action(action):
 	if mode!=PERKS:return
 	hud.buttons.clear()
 	if action=="reroll":
-		if perks.draw(true):sound("switch",-12.)
+		if perks.draw(true):mix.cue("ui_roll")
+	elif action=="close":
+		mix.cue("ui_back")
 	elif action.begins_with("pick"):
 		var id=perks.choose(int(action.substr(4)))
 		if id=="":return
 		if id=="friend":
 			for visitor in visitors:visitor.extend_stay()
-		sound("wave",-15.,1.4)
+		mix.cue("ui_apply")
 		notice("已装备   /   "+perks.Catalog.CARDS[id].name,1.6)
 		if perks.pending()>0:perks.draw()
 		else:action="close"
@@ -515,6 +585,7 @@ func shutdown(code=0):
 	set_process(false)
 	set_control(false)
 	music.stop()
+	mix.stop()
 	for ch in channels:ch.stop()
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -530,7 +601,20 @@ func _input(event):
 	handle_input(event)
 
 func handle_input(event):
-	if mode==BOOK and hud.manual.handle(event):return
+	if mode!=PLAY and event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+		mix.cue("ui_click")
+	if mode==AUDIO:
+		if not (event is InputEventKey and event.physical_keycode in [KEY_M,KEY_F3,KEY_F11]):
+			audio_menu.handle(self,event)
+			return
+	if mode==BOOK and hud.manual.handle(event):
+		if event is InputEventKey:mix.cue("ui_step")
+		return
+	if mode==BOUNTY:
+		var shortcut=event is InputEventKey and event.physical_keycode in [KEY_F1,KEY_F2,KEY_F3,KEY_F11,KEY_M]
+		if not shortcut:
+			bounty_input(event)
+			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k=event.physical_keycode
 		if k==KEY_F3:
@@ -555,8 +639,12 @@ func handle_input(event):
 			open_perks()
 			return
 		if k==KEY_ESCAPE:
-			if mode==PLAY: pause()
-			elif mode==PAUSE: resume()
+			if mode==PLAY:
+				pause()
+				mix.cue("ui_open")
+			elif mode==PAUSE:
+				resume()
+				mix.cue("ui_back")
 			elif mode==BOOK: option("back")
 			elif mode==STAGES: mode=TITLE
 			elif mode in [WIN,LOST]: to_menu()
@@ -602,22 +690,32 @@ func handle_input(event):
 			MOUSE_BUTTON_WHEEL_DOWN: if event.pressed:adjust_rate(-1)
 
 func option(action):
-	sound("ping",-14.)
-	if mode==PERKS and action not in ["book","atlas"]:
+	if mode==AUDIO and action!="sound":
+		audio_menu.choose(self,action)
+		return
+	if mode==BOUNTY and action not in ["book","atlas","sound"]:
+		bounty_action(action)
+		return
+	if mode==PERKS and action not in ["book","atlas","sound"]:
 		perk_action(action)
 		return
 	if mode==BOOK and action.begins_with("manual_"):
 		hud.manual.choose(action.trim_prefix("manual_"))
 		return
 	match action:
+		"audio":
+			if mode in [TITLE,PAUSE]:audio_menu.open(self)
 		"difficulty0","difficulty1","difficulty2":
 			if mode==TITLE:
 				difficulty=int(action.right(1))
+				mix.cue("ui_step")
 				save_settings()
 		"begin":
 			if mode in [PAUSE,WIN,LOST]:begin(opening_wave,opening_checkpoint)
 			else:begin()
-		"stages":mode=STAGES
+		"stages":
+			mix.cue("ui_open")
+			mode=STAGES
 		"continue":
 			if mode==STAGES:continue_wave()
 		"stage1","stage2","stage3","stage4","stage5","stage6":
@@ -625,7 +723,9 @@ func option(action):
 			if mode!=STAGES:return
 			if first<=maxi(1,completed()):begin(first)
 			elif first==completed()+1:continue_wave()
-		"map": set_map(randi_range(3334,33332)*3+(map_id+1)%3)
+		"map":
+			mix.cue("ui_roll")
+			set_map(randi_range(3334,33332)*3+(map_id+1)%3)
 		"quit": shutdown()
 		"menu": to_menu()
 		"resume": resume()
@@ -638,13 +738,16 @@ func option(action):
 					if mode==PLAY: pause()
 					previous=mode
 					mode=BOOK
+				mix.cue("ui_open")
 				hud.manual.open(0 if action=="book" else 1)
 		"back":
+			mix.cue("ui_back")
 			hud.manual.close()
 			mode=previous
 		"sound":
 			muted=not muted
 			AudioServer.set_bus_mute(0,muted)
+			if not muted:mix.cue("ui_step")
 			save_settings()
 		"quality":
 			quality=(quality+1)%3
@@ -656,9 +759,12 @@ func option(action):
 
 func adjust_rate(step):
 	var t=towers[selected]
+	if t.overdrive and Tower.STEP[selected]>0:
+		notice("爽快射击   /   已锁定最高射速",.8)
+		return
 	if Tower.STEP[selected]>0:
 		t.change(step)
-		sound("ping",-16.,.72+.38*t.rate/Tower.HIGH[selected])
+		mix.cue("ui_step")
 		notice("%d RPM"%t.rate,.68)
 	else:notice("当前塔为固定射速",.78)
 
@@ -676,8 +782,8 @@ func switch_to(i):
 	recoil=0.
 	mouse_sway=Vector2.ZERO
 	update_camera(.01)
-	sound("switch",-9.,.9+.07*i)
-	if i==2:notice("自动锁定   /   按住左键发射，松开停火",1.8)
+	mix.cue(mix.MOUNTS[i])
+	if i==2:notice("按住左键发射   /   圈内优先，移开自动分配",2.2)
 	else:notice("接管  %02d    /    %s"%[i+1,Tower.MODEL[i]],1.05)
 
 func point_at(p):
@@ -724,6 +830,7 @@ func _process(delta):
 	hud.queue_redraw()
 
 func tick(dt):
+	if mode!=PLAY:return
 	elapsed+=dt
 	points.tick(dt)
 	recoil=move_toward(recoil,0.,dt*.12)
@@ -734,7 +841,10 @@ func tick(dt):
 	chime_t-=dt
 	banner_t-=dt
 	tip_t-=dt
-	for i in 3: cds[i]=maxf(0.,cds[i]-dt)
+	for i in 3:
+		if cds[i]<=0.:continue
+		cds[i]=maxf(0.,cds[i]-dt)
+		if cds[i]==0.:mix.alert(mix.READY[i])
 	if not probe:
 		heading=clampf(heading+(float(Input.is_key_pressed(KEY_LEFT))-float(Input.is_key_pressed(KEY_RIGHT)))*dt*1.32,-1.5,1.5)
 		pitch=clampf(pitch+(float(Input.is_key_pressed(KEY_UP))-float(Input.is_key_pressed(KEY_DOWN)))*dt,-1.16,.97)
@@ -748,6 +858,7 @@ func tick(dt):
 		motor_sound(towers[3],false)
 		fire_tap=false
 		return
+	bounty.tick(self,dt)
 	shield.tick(dt)
 	for e in bugs:
 		if not e.dead: invasion(e,dt)
@@ -760,16 +871,23 @@ func tick(dt):
 		operate(tower,dt)
 	move_flights(dt)
 	if hp>0 and perks.unlock(wave,points.wave_points):
-		sound("wave",-12.,1.48)
+		mix.alert("perk_ready")
 		notice("战地改装已就绪    /    按 P 五选一",2.4)
 	fire_tap=false
+	var queen_defeated=false
 	for i in range(bugs.size()-1,-1,-1):
 		var e=bugs[i]
 		if e.dead:
-			if e==queen:queen=null
+			if e==queen:
+				queen=null
+				queen_defeated=true
 			bugs.remove_at(i)
 			e.queue_free()
-	if hp<=0:finish(false)
+	if hp<=0:
+		finish(false)
+		return
+	if queen_defeated and (remaining>0 or not bugs.is_empty()):music.battle(wave)
+	if not bounty.pending.is_empty():open_bounty()
 
 func group_interval():
 	var density=DENSITY*WAVE_DENSITY[clampi(wave-1,0,WAVE_DENSITY.size()-1)]
@@ -810,8 +928,8 @@ func spawn_special():
 		remaining-=group.slots
 		reserved-=group.slots
 		special_groups.remove_at(i)
-		return true
-	return false
+		return k
+	return -1
 
 func remaining_units():
 	var n=remaining+aphid_schedule[wave-1].size()-aphids_spawned
@@ -833,13 +951,16 @@ func direct_wave(dt):
 	if remaining>0:
 		spawn_t-=dt
 		if spawn_t<=0:
-			if spawn_special():
+			# A roach takes one spot in an ordinary group instead of delaying it.
+			var special=spawn_special()
+			if special>=0 and (special!=Pest.ROACH or remaining==reserved):
 				spawn_t+=group_interval()
 				return
 			if remaining==reserved:
 				spawn_t=.2
 				return
-			var n=mini(remaining-reserved,randi_range(2,4)+(1 if wave>3 else 0))
+			var group_size=randi_range(2,4)+(1 if wave>3 else 0)
+			var n=mini(remaining-reserved,group_size-int(special==Pest.ROACH))
 			var lane=randi_range(1,5)
 			if remaining==WAVES[wave-1]: lane=3
 			for j in n:
@@ -862,10 +983,12 @@ func direct_wave(dt):
 		for f in flights:f.deactivate()
 		flights.clear()
 		if wave<WAVES.size():
-			perks.unlock(wave,points.wave_points,true)
+			var unlocked=perks.unlock(wave,points.wave_points,true)
 			intermission=6.
 			hp=minf(max_hp,hp+200.)
-			sound("wave",-12.,1.31)
+			bounty.check_repair(self)
+			if unlocked:mix.alert("perk_ready")
+			else:sound("wave",-12.,1.31)
 		save_wave()
 		if wave==WAVES.size():finish(true)
 
@@ -874,7 +997,9 @@ func spawn(k,lane,near_queen=null,counted=true):
 	if near_queen!=null:p=near_queen
 	else:p+=(Vector3(randf_range(-1.85,1.85),0,randf_range(.0,1.7))-p.normalized()*3.6)*Valley.EXTENT
 	var e=make_pest(k,p,1.+(wave-1)*.052)
-	if k==Pest.QUEEN: queen=e
+	if k==Pest.QUEEN:
+		queen=e
+		music.boss()
 	e.position.y=e.altitude if e.flying else valley.height(p.x,p.z)+e.footing()
 	var goal=Vector3(randf_range(-5.7,5.7),0,-randf_range(8.4,10.6))
 	if k==Pest.RAT:
@@ -928,12 +1053,27 @@ func count_visitors(where):
 		if perks.has("friend"):npc.extend_stay()
 		visitors.append(npc)
 
+# Advance just the nearest arrival. The existing wave snapshot saves this credit.
+func hasten_visitor():
+	var next=-1
+	var remaining=0
+	for i in Visitor.INTERVAL.size():
+		if wave<Visitor.FIRST[i]:continue
+		var wait=Visitor.INTERVAL[i]-visitor_meters[i]
+		if next<0 or wait<remaining:
+			next=i
+			remaining=wait
+	if next<0:return ""
+	var reduced=maxi(1,roundi(remaining*Visitor.NEXT_WAIT_FACTOR))
+	visitor_meters[next]+=remaining-reduced
+	return "再来 %d 个目标，%s到场"%[reduced,Visitor.NAMES[next]]
+
 func closest(pos,heavy=false):
 	var best_rank=3
 	var best_d=INF
 	var result=null
 	for e in bugs:
-		if e.dead or e.charmed>0:continue
+		if not can_hit(e,false):continue
 		var rank=2
 		if heavy:
 			match e.kind:
@@ -959,6 +1099,14 @@ func closest_charmed(pos):
 
 func invasion(e,dt):
 	e.last_position=e.position
+	if e.feign_left>0.:
+		e.animate(dt)
+		if e.feign_left<=dt+.000001:
+			e.revive(false)
+			fx.circle(e.position,FX.FIRE,1.35,.38)
+			sound("swish",-14.,1.32)
+		else:e.feign_left-=dt
+		return
 	if e.stunned>0.:
 		e.stunned=maxf(0.,e.stunned-dt)
 		e.charmed=maxf(0.,e.charmed-dt)
@@ -1114,6 +1262,28 @@ func aim():
 			depth=clampf((valley.height(pt.x,pt.z)-pos.y)/dir.y,4.,64.)
 	return [null,pos+dir*depth]
 
+func missile_override(target):
+	return target is Arc or target is Visitor or (target!=null and (target.charmed>0. or target.feign_left>0.))
+
+# Shared by the HUD and the launcher. Only exact aim can select special targets.
+func missile_focus():
+	var direct=aim()[0]
+	if missile_override(direct):return direct
+	var size=get_viewport().get_visible_rect().size
+	var center=size*.5
+	var radius=size.y*Tower.SEEKER_FOCUS
+	var best=INF
+	var target=null
+	for e in bugs:
+		if not can_hit(e,false) or camera.is_position_behind(e.position):continue
+		var distance=center.distance_squared_to(camera.unproject_position(e.position))
+		if distance>radius*radius:continue
+		if distance<best or (distance==best and e==direct):
+			best=distance
+			target=e
+	# A large body or tail can cover the crosshair with its center outside the ring.
+	return target if target!=null else direct
+
 # A launch reserves only its direct hit. Once it misses or changes targets,
 # the original pest is eligible for another shot without any timer.
 func missile_target(origin,prioritize,reach=INF):
@@ -1148,10 +1318,10 @@ func operate_missiles(t,dt):
 		t.tracking=null
 		return
 	if t.delay>0. or (not active and t.auto_rest>0.):return
-	# Only explicit fire may hit a charmed pest or intercept a spine.
-	var target=aim()[0] if active else null
-	var override=target is Arc or target is Visitor or (target!=null and target.charmed>0.)
-	if not override:target=missile_target(t.origin,active)
+	# Holding aim concentrates fire even when earlier missiles already cover the HP.
+	var target=missile_focus() if active else null
+	var override=missile_override(target)
+	if target==null:target=missile_target(t.origin,active)
 	t.tracking=target
 	if not target:return
 	if not active:
@@ -1255,22 +1425,22 @@ func intercept(spike):
 	if spike.dead:return
 	spike.deactivate()
 	intercepted+=1
-	points.earn(Scoring.INTERCEPT)
+	var gained=points.earn(Scoring.INTERCEPT)
 	hit_time=.2
 	fx.burst(spike.position,FX.ICE,1.6)
 	sound("ping",-9.,1.43)
-	notice(("毒刺击落" if spike.kind==Arc.GUIDED else "飞刺击落")+"   +%d"%Scoring.INTERCEPT,.79)
+	notice(("毒刺击落" if spike.kind==Arc.GUIDED else "飞刺击落")+"   +%d"%gained,.79)
 
 func can_hit(e,manual):
 	if not is_instance_valid(e):return false
-	if e is Visitor:return manual and e.state!=Visitor.EXIT
-	return not e.dead and (manual or (not e is Arc and e.charmed<=0.))
+	if e is Visitor:return manual and e.state==Visitor.ORBIT
+	return not e.dead and (manual or (not e is Arc and e.charmed<=0. and e.feign_left<=0.))
 
 # A HEX bolt fired by a charmed pest only tracks normal pests, and a bolt fired
 # back at it only tracks charmed pests.
 func hex_target_valid(f):
 	var e=f.follow
-	if not is_instance_valid(e) or e.dead or e is Arc:return false
+	if not is_instance_valid(e) or e.dead or e is Arc or e.feign_left>0.:return false
 	return e.charmed>0. if f.hostile else e.charmed<=0.
 
 # Test the relative motion over the whole frame so crossing objects can't skip each other.
@@ -1309,6 +1479,7 @@ func start_burst(f,target):
 	if target:
 		f.position=Geometry3D.get_closest_point_to_segment(target.position,f.previous,f.position)
 		f.burst_hits[target.get_instance_id()]=true
+		if target is Pest:f.burst_pests+=1
 		shot_damage(target,f,f.power)
 	fx.fragment_cloud(f.position,f.r,Arc.BURST_TIME,f.manual)
 	expand_burst(f,0.)
@@ -1321,17 +1492,16 @@ func expand_burst(f,dt):
 		if not can_hit(e,f.manual) or f.burst_hits.has(e.get_instance_id()):continue
 		var d=blast_distance(e,f.position)
 		if d>radius:continue
-		if e is Visitor:
-			e.depart()
-			continue
 		f.burst_hits[e.get_instance_id()]=true
 		var scale_factor=lerpf(.76,.32,d/f.r)
-		if e.kind==Pest.MIDGE:scale_factor=maxf(scale_factor,.41)
+		if e is Pest:
+			f.burst_pests+=1
+			if e.kind==Pest.MIDGE:scale_factor=maxf(scale_factor,.41)
 		shot_damage(e,f,f.power*scale_factor)
 	if f.manual:
 		clear_spines(f.position,radius,f)
-		if f.burst_hits.size()>=2 and (burst_timer<=0. or f.burst_hits.size()>=burst_count):
-			burst_count=f.burst_hits.size()
+		if f.burst_pests>=2 and (burst_timer<=0. or f.burst_pests>=burst_count):
+			burst_count=f.burst_pests
 			burst_timer=.36
 	f.dead=u>=1.
 
@@ -1519,7 +1689,7 @@ func capture_prey(e):
 	hurt(e,e.hp,-1,false,false,true)
 
 func charmed_attack(e,power):
-	if e.dead or e.charmed>0.:return
+	if e.dead or e.charmed>0. or e.feign_left>0.:return
 	points.charm_damage(minf(e.hp,power))
 	hurt(e,power,-1,false)
 
@@ -1537,14 +1707,19 @@ func shot_damage(e,f,power):
 
 func hurt(e,power,owner,manual=true,allow_charmed=false,captured=false,shot=null):
 	if e is Visitor:
-		if manual and e.state!=Visitor.EXIT:e.depart()
+		if manual and power>0.:e.take_hit()
 		return
-	if e.dead or (e.charmed>0 and not manual and not allow_charmed):return
+	if e.dead or (e.feign_left>0. and not manual) or (e.charmed>0 and not manual and not allow_charmed):return
 	e.hp-=power
 	e.recent=1.67
 	e.pulse=.066
 	if manual: hit_time=.12
 	if e.hp<=0:
+		if e.kind==Pest.ROACH and not e.revived and e.feign_left<=0.:
+			e.feign()
+			fx.impact(e.position,FX.FIRE,.76)
+			sound("pop",-16.,.67)
+			return
 		e.dead=true
 		if e.kind==Pest.MIDGE and not resolve_midge(e,false):
 			if captured:return
@@ -1555,6 +1730,7 @@ func hurt(e,power,owner,manual=true,allow_charmed=false,captured=false,shot=null
 		last_source=owner
 		kills+=1
 		points.kill(e,manual,shot)
+		if e.kind in [Pest.KILLER_BEE,Pest.SCORPION]:bounty.pending.append(e.kind)
 		if manual:
 			manual_kills+=1
 			hit_time=.235
@@ -1579,7 +1755,7 @@ func base_hit(amount):
 	damage_time=.43
 
 func charm_duration(kind):
-	if kind==Pest.QUEEN:return 0.
+	if kind in Pest.CHARM_IMMUNE:return 0.
 	var duration=CHARM_DURATION+(2. if perks.has("scent") else 0.)
 	return duration*.5 if kind in [Pest.KILLER_BEE,Pest.SCORPION] else duration
 
@@ -1600,16 +1776,19 @@ func cast(i):
 			var n=0
 			var elites=0
 			var friends=[]
+			var arrival=""
 			for npc in visitors:
 				if npc.state==Visitor.ORBIT and npc.position.distance_to(p)<CHARM_RADIUS:
 					npc.befriend(CHARM_DURATION)
 					friends.append(Visitor.NAMES[npc.species])
+					if npc.species==Visitor.DRAGONFLY:arrival=hasten_visitor()
 			for e in bugs:
 				if e.dead:continue
 				var duration=charm_duration(e.kind)
 				if duration<=0.:continue
 				if e.position.distance_to(p)<CHARM_RADIUS:
 					e.charmed=duration
+					if e.feign_left>0.:e.revive(true)
 					e.cooldown=.1
 					e.recent=duration
 					if e.kind in [Pest.KILLER_BEE,Pest.SCORPION]:elites+=1
@@ -1627,6 +1806,7 @@ func cast(i):
 			var message="魅惑成功  × %d    /    "%n+detail
 			if not friends.is_empty():
 				message="、".join(friends)+"已结盟"+("   ·   "+message if n>0 else "")
+			if arrival!="":message+="   ·   "+arrival
 			notice(message)
 			sound("charm",-7.)
 		1:
@@ -1645,3 +1825,4 @@ func cast(i):
 			sound("air",-6.,1.23)
 			notice("集束轰炸  /  已锁定区域")
 	cds[i]=cooldown_for(i)
+	mix.pending.erase(mix.READY[i])

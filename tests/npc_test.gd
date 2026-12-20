@@ -44,6 +44,11 @@ func test_visitors():
 		check(npc.stay==V.STAY[i]*1.5 and not g.can_hit(npc,false),"stay and AI exclusion")
 		npc.extend_stay()
 		check(npc.stay==V.STAY[i]*1.5,"no double extension")
+		g.hurt(npc,8.,1,false)
+		g.hurt(npc,0.,1,true)
+		check(npc.hits==0,"ignore AI and zero damage")
+		g.hurt(npc,8.,1,true)
+		check(npc.state==V.ORBIT and npc.hits==1 and g.can_hit(npc,true),"first hit")
 		g.hurt(npc,8.,1,true)
 		check(npc.state==V.EXIT and not g.can_hit(npc,true),"flee")
 	g.count_visitors(spot)
@@ -62,9 +67,49 @@ func test_visitors():
 	g.point_at(spot)
 	g.update_camera(0.)
 	g.cast(0)
-	check(n1.state==V.HUNT,"Q alliance")
+	check(n1.state==V.HUNT and g.visitor_meters==[0,0,0],"firefly Q without acceleration")
 	for i in 161:n1.advance(g,.05)
 	check(n1.pulses==6 and n1.state==V.EXIT,"six pulses then leave")
+
+func test_visitor_balance():
+	g.begin(2)
+	var dragon=visitor(V.DRAGONFLY)
+	var firefly=visitor(V.FIREFLY)
+	firefly.position+=Vector3.RIGHT*2.
+	var shell=g.send_flight(Arc.BURST,spot+Vector3.BACK,spot,.1,30.,6.,0,null,true)
+	shell.position=spot
+	g.start_burst(shell,dragon)
+	for i in 8:g.expand_burst(shell,.02)
+	check(dragon.hits==1 and firefly.hits==1 and shell.burst_pests==0,"one hit per burst, direct and splash")
+	g.visitor_meters=[0,0,30]
+	g.point_at(spot)
+	g.update_camera(0.)
+	g.cast(0)
+	check(dragon.state==V.HUNT and firefly.state==V.HUNT,"first hit still allows alliance")
+	check(g.visitor_meters==[0,0,35],"only next scarab accelerated before capture")
+	check(dragon.hits==0 and firefly.hits==0,"alliance clears alarm")
+	var shot=g.send_flight(Arc.STREAM,spot+Vector3.BACK*2.,spot,.1,20.,0.,3,null,true)
+	shot.position=spot
+	check(g.aim()[0]==null and g.first_contact(shot)==null,"allies do not obstruct aim or shots")
+	var bomb=g.send_flight(Arc.SKY,spot,spot,.1,450.,14.,-1,null,true)
+	g.blast(bomb,null)
+	for ally in [dragon,firefly]:
+		for i in 3:g.hurt(ally,3.,1,true)
+		check(ally.state==V.HUNT and ally.hits==0 and not g.can_hit(ally,true),"allied visitor immune")
+	var moth=pest(Pest.MOTH)
+	dragon.advance(g,.06)
+	check(dragon.cargo==moth and g.visitor_meters==[0,0,35],"capture still works without a second bonus")
+	g.begin(3,g.wave_snapshot())
+	for i in 9:g.count_visitors(spot)
+	check(g.visitors.is_empty(),"saved bonus waits for threshold")
+	g.count_visitors(spot)
+	check(g.visitors.size()==1 and g.visitors[0].species==V.SCARAB and g.visitor_meters==[10,10,0],"early arrival resets normally")
+	g.visitor_meters=[0,0,0]
+	g.hasten_visitor()
+	check(g.visitor_meters==[7,0,0],"20 targets reduced to 13")
+	g.visitor_meters=[19,34,44]
+	g.hasten_visitor()
+	check(g.visitor_meters==[19,34,44],"minimum one target")
 
 func test_chain():
 	g.begin()
@@ -101,7 +146,10 @@ func impact(kind,power,idx=0):
 func test_shield():
 	g.begin(2)
 	var npc=visitor(V.SCARAB)
+	g.hurt(npc,8.,1,true)
 	npc.befriend(8.)
+	for i in 3:g.hurt(npc,8.,1,true)
+	check(npc.hits==0 and not g.can_hit(npc,true),"scarab immune during approach")
 	npc.advance(g,.05)
 	check(g.shield.hp==0.,"travel delay")
 	for i in 20:npc.advance(g,.05)
@@ -136,6 +184,7 @@ func run():
 	g.probe=true
 	g.set_process(false)
 	test_visitors()
+	test_visitor_balance()
 	test_chain()
 	test_shield()
 	print("NPC test ", "FAILED" if failed else "OK")

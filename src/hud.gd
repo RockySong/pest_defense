@@ -4,6 +4,7 @@ const Tower=preload("res://src/tower.gd")
 const Pest=preload("res://src/pest.gd")
 const Scoring=preload("res://src/scoring.gd")
 const PerkMenu=preload("res://src/perk_menu.gd")
+const BountyMenu=preload("res://src/bounty_menu.gd")
 const REWARD_COLORS=[Color("ffc14f"),Color("ff9048"),Color("dc8aff"),Color("85ceff"),Color("59f2dc")]
 const INK=Color("091620")
 const PALE=Color("f6f7ee")
@@ -121,6 +122,8 @@ func _draw():
 		game.PAUSE: panel()
 		game.BOOK: manual.render(self)
 		game.PERKS: PerkMenu.render(self)
+		game.BOUNTY: BountyMenu.render(self)
+		game.AUDIO: game.audio_menu.render(self)
 		game.WIN,game.LOST: result()
 	if game.show_fps:txt("%d FPS"%roundi(Engine.get_frames_per_second()),36,22,16,MINT,digits,0,true)
 
@@ -196,7 +199,7 @@ func stages():
 	txt("各难度独立记录进度。重新挑战不会清除已解锁的关卡。",177,793,18,DIM)
 
 func settings(y):
-	for a in [[908,"灵敏度  %.1f"%game.sensitivity,"sense"],[1080,"画质  "+["流畅","均衡","精细"][game.quality],"quality"],[1246,"声音  "+("关" if game.muted else "开"),"sound"]]:
+	for a in [[908,"灵敏度  %.1f"%game.sensitivity,"sense"],[1080,"画质  "+["流畅","均衡","精细"][game.quality],"quality"],[1246,"音量设置 · 静音" if game.muted else "音量设置","audio"]]:
 		var x=a[0]
 		var r=Rect2(x,y-28,145,42)
 		buttons.append([r,a[2]])
@@ -237,7 +240,7 @@ func result():
 		txt(Scoring.LABELS[i],x+113,471,21,REWARD_COLORS[i],heavy,1)
 		txt("+%d"%p.bonuses[i],x+113,517,34,PALE,digits,1)
 	txt("%s        本地最高分    %06d           核心耐久    %d%%"%[game.LEVELS[game.difficulty],game.best,roundi(game.hp/game.max_hp*100.)],800,611,22,GOLD,heavy,1)
-	txt("用时  %02d:%02d      虫后召唤  %d      自爆蚁引爆  %d      小黑蚊引爆  %d 群      蚜虫被吃  %d"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated,game.midges_detonated,game.aphids_eaten],800,652,18,DIM,normal,1)
+	txt("用时  %02d:%02d      虫后召唤  %d      自爆蚁引爆  %d      耿直小咬引爆  %d 群      弹蚜甜点被吃  %d 份"%[int(game.elapsed/60),int(game.elapsed)%60,game.summoned,game.detonated,game.midges_detonated,game.aphids_eaten],800,652,18,DIM,normal,1)
 	button(468,693,321,68,"再战一次","begin","ENTER",true)
 	button(810,693,321,68,"返回主界面","menu","ESC")
 	if win:txt("进度保存失败" if game.save_failed else "第 06 关已完成    /    进度已保存",800,815,19,RED if game.save_failed else MINT,heavy,1)
@@ -266,6 +269,7 @@ func battle():
 	txt("%03d"%game.kills,1339,67,25,PALE,digits)
 	txt("%06d"%game.score,1544,70,33,GOLD,digits,2)
 	txt("本关得分",1292,98,17,DIM)
+	if game.points.stacks>0:txt("×%.3f"%game.points.factor(),1370,98,16,GOLD,digits)
 	txt("%d"%game.points.wave_points,1544,99,22,MINT,digits,2)
 	txt("F1 手册    F2 图鉴    ESC 暂停",1544,141,16,PALE,normal,2,true)
 	compass()
@@ -274,8 +278,9 @@ func battle():
 		for f in game.flights:
 			if f.kind==game.Arc.SEEKER and is_instance_valid(f.follow) and not f.follow.dead:
 				locks[f.follow]=true
-	tags(locks)
-	reticle()
+	var target=game.missile_focus() if game.selected==2 else game.aim()[0]
+	tags(locks,target)
+	reticle(target!=null)
 	if game.intermission>0:
 		center_note(("进度保存失败" if game.save_failed else "已自动保存")+"    /    下一波  %d s    [ 空格跳过 ]"%ceili(game.intermission),148,22)
 	elif game.banner_t>0:
@@ -295,16 +300,22 @@ func battle():
 		center_note("蛛网缠绕   /   射速减半    %.1f s"%tower.webbed,636,19)
 	elif game.tip_t>0:center_note(game.tip,670,18)
 	if tower.slimed>0.:
-		center_note("蚜虫黏液   /   精度下降    %.1f s"%tower.slimed,579,19)
+		center_note("弹蚜甜点的黏液   /   精度下降    %.1f s"%tower.slimed,579,19)
 	reward_feed()
 	PerkMenu.ribbon(self)
+	if game.bounty.seconds>0.:
+		var y=298 if game.shield.hp>0. else 232
+		slab(36,y,289,58,GLASS)
+		txt("爽快射击",53,y+31,19,GOLD,heavy)
+		txt("%.1f s"%game.bounty.seconds,304,y+31,20,PALE,digits,2)
+		bar(54,y+42,250,5,game.bounty.seconds/game.Bounty.DURATION,GOLD)
 	if game.shield.hp>0.:
 		slab(36,232,289,58,GLASS)
 		txt("镜甲护盾   %d"%ceili(game.shield.hp),53,263,19,GOLD,heavy)
 		txt("%.1f s"%game.shield.time_left,304,263,20,PALE,digits,2)
 		bar(54,274,250,5,game.shield.hp/game.Shield.CAPACITY,GOLD)
 	status()
-	equipment(locks.size())
+	equipment(locks.size(),target!=null)
 	skills()
 
 func reward_feed():
@@ -365,16 +376,17 @@ func visitor_tags(target):
 			var label=("Q  结盟  " if npc==target else "")+game.Visitor.NAMES[npc.species]
 			txt(label,pt.x,dy-6,17,game.Visitor.AQUA,heavy,1,true)
 			bar(pt.x-25,dy,50,3,npc.time_left/npc.stay,game.Visitor.AQUA)
+			if npc.hits>0:
+				txt("受惊  %d/%d"%[npc.hits,game.Visitor.FLEE_HITS],pt.x,dy+31,16,GOLD,heavy,1,true)
 		else:
 			var center=Vector2(pt.x,dy-6)
 			draw_circle(center,17,Color(INK,.94))
 			draw_arc(center,16.,0.,TAU,36,game.Visitor.FRIEND,2.,true)
 			txt("友",center.x,center.y+7,20,game.Visitor.FRIEND,heavy,1)
 
-func tags(locks):
+func tags(locks,target):
 	var left=0
 	var right=0
-	var target=game.aim()[0]
 	for e in game.bugs:
 		var pt=local(game.camera.unproject_position(e.position))
 		if game.camera.is_position_behind(e.position):
@@ -398,7 +410,7 @@ func tags(locks):
 				var bracket=PackedVector2Array([q-Vector2(corner.x*9.,0),q,q-Vector2(0,corner.y*9.)])
 				draw_polyline(bracket,Color(INK,.7),4.,true)
 				draw_polyline(bracket,MINT,2.,true)
-		if e==target or elite or ally or e.recent>0 or close or e.kind in [Pest.SPITTER,Pest.QUEEN,Pest.CATERPILLAR,Pest.MOSQUITO,Pest.MOTH,Pest.ANT,Pest.LOCUST]:
+		if e==target or elite or ally or e.recent>0 or close or e.kind in [Pest.SPITTER,Pest.QUEEN,Pest.CATERPILLAR,Pest.MOSQUITO,Pest.MOTH,Pest.ANT,Pest.LOCUST,Pest.ROACH]:
 			var w=113 if elite else (83 if e==target else 49)
 			if e.kind==Pest.SCORPION:
 				for part in e.segments:
@@ -407,25 +419,33 @@ func tags(locks):
 						y=minf(y,local(game.camera.unproject_position(top)).y-10.)
 			var dy=clampf(y,103,706)
 			box(x-w*.5-2,dy-2,w+4,8,Color(INK,.85))
-			bar(x-w*.5,dy,w,4,e.hp/e.max_hp,col)
+			var down=e.feign_left>0.
+			bar(x-w*.5,dy,w,4,e.hp/(Pest.FINISH_HP if down else e.max_hp),GOLD if down else col)
 			if e.heal_time>0.:
 				txt("+%d"%roundi(e.healed),x+w*.5+10,dy-20.*(1.-e.heal_time),18,SLIME,heavy,0,true)
 			if pt.y>746 and close:
 				line(Vector2(x-6,dy+12),Vector2(x,dy+18),col,3.)
 				line(Vector2(x,dy+18),Vector2(x+6,dy+12),col,3.)
-			if ally:
+			if down:
+				var label="诈死  %.1fs"%e.feign_left
+				if e==target:label+="   /   补刀 %d  ·  Q 策反"%ceili(e.hp)
+				txt(label,x,dy-10,17,GOLD if e.feign_left>1. else RED,heavy,1,true)
+				bar(x-w*.5,dy+6,w,2,e.feign_left/Pest.FEIGN_TIME,VIOLET)
+			elif ally:
 				draw_circle(Vector2(x,dy-24),17,Color(INK,.93))
 				draw_arc(Vector2(x,dy-24),16.,-PI*.5,-PI*.5+TAU*minf(1.,e.charmed/game.charm_duration(e.kind)),36,VIOLET,2.4,true)
 				txt("乱",x,dy-17,20,VIOLET,heavy,1)
 			elif e.stunned>0.:
 				txt("麻痹",x,dy-9,17,MINT,heavy,1,true)
+			elif e.revived:
+				txt("小强 · 狂暴",x,dy-9,16,RED,heavy,1,true)
 			elif elite:
 				var title=Pest.NAMES[e.kind]
 				if e.kind==Pest.KILLER_BEE and e.charge>.01:title+=" · 制导"
 				if e.kind==Pest.SCORPION and e.charge>.01:title+=" · 尾刺" if e.position.distance_to(e.target)<2.5 else " · 蓄毒"
 				txt(title,x,dy-9,18,RED if e.charge>.01 else GOLD,heavy,1,true)
 			elif e.kind==Pest.MIDGE and close:
-				txt("小黑蚊",x,dy-9,15,RED,heavy,1,true)
+				txt(Pest.NAMES[e.kind],x,dy-9,15,RED,heavy,1,true)
 			elif e.kind==Pest.APHID and e.cooldown>4.2:
 				txt("黏液  →  %02d"%(e.slime_target+1),x,dy-9,16,SLIME,heavy,1,true)
 			elif e.gnawing:
@@ -447,6 +467,13 @@ func tags(locks):
 		else:
 			line(Vector2(x-5,y-4),Vector2(x,y),col)
 			line(Vector2(x,y),Vector2(x+5,y-4),col)
+	if game.selected==2 and target is Pest and not game.camera.is_position_behind(target.position):
+		var pt=local(game.camera.unproject_position(target.position))
+		for side in [-1,1]:
+			var tip=pt+Vector2(13*side,0)
+			var mark=PackedVector2Array([tip+Vector2(7*side,-6),tip,tip+Vector2(7*side,6)])
+			draw_polyline(mark,INK,6.,true)
+			draw_polyline(mark,GOLD,3.,true)
 	visitor_tags(target)
 	for spike in game.spines:
 		if spike.dead or game.camera.is_position_behind(spike.position):continue
@@ -472,7 +499,7 @@ func tags(locks):
 		draw_colored_polygon(PackedVector2Array([p,p+Vector2(17*s,-17),p+Vector2(17*s,17)]),RED)
 		txt(str(count),p.x+35*s,p.y+7,20,PALE,digits,1,true)
 
-func reticle():
+func reticle(has_target):
 	var p=Vector2(800,450)
 	var t=game.towers[game.selected]
 	var col=RED if t.locked>0 or t.disabled>0 else PALE
@@ -489,6 +516,12 @@ func reticle():
 		if t.spin>0:
 			draw_arc(p,49.,-2.66,-.48,32,INK,5.,true)
 			draw_arc(p,49.,-2.66,-2.66+2.18*t.spin,32,MINT,3.,true)
+	elif t.idx==2:
+		var radius=bounds.y*Tower.SEEKER_FOCUS/ratio
+		for j in 8:
+			var a=TAU*j/8.
+			draw_arc(p,radius,a-.21,a+.21,10,Color(INK,.65),3.5,true)
+			draw_arc(p,radius,a-.21,a+.21,10,GOLD if has_target else Color(MINT,.6),1.8,true)
 	elif t.idx==0:
 		for j in 4:
 			var a=PI*(.25+j*.5)
@@ -516,10 +549,16 @@ func status():
 	draw_texture_rect(emblem,Rect2(53,779,48,48),false)
 	txt("核心耐久",113,810,19,PALE,heavy)
 	txt("%04d"%ceili(game.hp),313,814,34,c,digits,2)
+	var target=maxf(game.hp,game.bounty.repair_target)
+	if target>game.hp:
+		txt("火线损管  →  %d"%ceili(target),311,752,19,MINT,heavy,2,true)
 	for i in 17:
-		bar(56+i*15.5,835,13,12,game.hp/game.max_hp*17.-i,c)
+		var x=56+i*15.5
+		bar(x,835,13,12,target/game.max_hp*17.-i,Color(MINT,.4))
+		var fill=clampf(game.hp/game.max_hp*17.-i,0.,1.)
+		if fill>0.:box(x,835,13*fill,12,c)
 	
-func equipment(lock_count):
+func equipment(lock_count,has_target):
 	var t=game.towers[game.selected]
 	var tint=Color(Tower.HUES[game.selected])
 	slab(627,709,346,48,GLASS)
@@ -527,6 +566,7 @@ func equipment(lock_count):
 	var label=["近炸破片","重型爆破","自动锁定","右键预旋"][t.idx]
 	if t.disabled>0.:label="迷雾禁用"
 	elif t.locked>0.:label="过热冷却"
+	elif t.idx==2 and has_target:label="准星优先"
 	elif t.idx==3 and t.spin>0.:
 		rpm=roundi(t.firing_rate())
 		if game.firing:label="持续扫射" if t.spin>=1. else "加速中"
@@ -537,6 +577,7 @@ func equipment(lock_count):
 	txt("%d"%rpm,817,741,26,tint,digits,2)
 	txt("RPM",825,740,15,DIM,digits)
 	var hint="滚轮调速" if Tower.STEP[t.idx]>0 else "固定射速"
+	if t.overdrive:hint="最高档" if Tower.STEP[t.idx]>0 else "射速 ×1.5"
 	if t.idx==2:
 		hint="锁定  %02d"%lock_count
 		if lock_count==0 and t.locked<=0. and t.disabled<=0.:hint="搜索中" if game.firing else "左键发射"

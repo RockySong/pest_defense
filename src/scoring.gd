@@ -8,8 +8,11 @@ const KEYS=["streak","multi","charm","flak","range"]
 const WINDOW=2.5
 const MIN_RANGE=30.
 const INTERCEPT=25
+const STACK_FACTOR=1.05
 const FEED_TIME=1.9
 var combat=0
+var stacks=0
+var fraction=0.
 var wave_points=0
 var finish_bonus=0
 var bonuses=[0,0,0,0,0]
@@ -26,12 +29,14 @@ var feed=[]
 func restore(saved):
 	combat=saved.get("score",0)
 	var stats=saved.get("rewards",{})
+	stacks=stats.get("stacks",0)
+	fraction=stats.get("fraction",0.)
 	for i in KEYS.size():bonuses[i]=stats.get(KEYS[i],0)
 	best_streak=stats.get("best_streak",0)
 	best_multi=stats.get("best_multi",0)
 
 func snapshot():
-	var data={"best_streak":best_streak,"best_multi":best_multi}
+	var data={"best_streak":best_streak,"best_multi":best_multi,"stacks":stacks,"fraction":fraction}
 	for i in KEYS.size():data[KEYS[i]]=bonuses[i]
 	return data
 
@@ -52,16 +57,24 @@ func tick(dt):
 		feed[i].ttl-=dt
 		if feed[i].ttl<=0.:feed.remove_at(i)
 
+func factor():
+	return pow(STACK_FACTOR,stacks)
+
+# Carry fractions across awards so small charm ticks get the same multiplier.
 func earn(points):
-	combat+=points
-	wave_points+=points
+	var exact=points*factor()+fraction
+	var gained=roundi(exact)
+	fraction=exact-gained
+	combat+=gained
+	wave_points+=gained
+	return gained
 
 func reward(kind,points,shot_id=0,count=0,distance=0):
-	if points<=0:return
-	earn(points)
+	if points<=0:return 0
+	points=earn(points)
 	bonuses[kind]+=points
 	# Keep one multi-kill line per projectile. Show the farthest range on a splash.
-	if kind==STREAK:return
+	if kind==STREAK:return points
 	for i in feed.size():
 		var prior=feed[i]
 		if prior.kind==kind and prior.id==shot_id:
@@ -91,8 +104,7 @@ func kill(e,manual,shot):
 	streak+=1
 	time_left=WINDOW
 	best_streak=maxi(best_streak,streak)
-	streak_award=mini(60,(streak-1)*10)+(40 if relay else 0)
-	reward(STREAK,streak_award)
+	streak_award=reward(STREAK,mini(60,(streak-1)*10)+(40 if relay else 0))
 	if not shot:return
 	shot.scored_kills+=1
 	var n=shot.scored_kills

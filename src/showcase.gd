@@ -103,6 +103,9 @@ func reset_view():
 	yaw=2.27 if family==3 else .85
 	pitch=.32 if family==3 else .23
 	if family==1 and actor.kind==Pest.MOTH:yaw=.28
+	if family==1 and actor.kind==Pest.ROACH:
+		pitch=.48
+		yaw=.65
 	zoom=1.
 	hold=0.
 	dragging=false

@@ -20,19 +20,24 @@ const DASH_TIME=.49
 const BITE_TIME=.105
 const ESCAPE_TIME=1.58
 enum MosquitoMove { WEAVE, DASH, BITE, ESCAPE }
-enum { HORNET, BEETLE, RAT, SPITTER, MITE, QUEEN, CATERPILLAR, MOSQUITO, MOTH, ANT, LOCUST, MIDGE, KILLER_BEE, SCORPION, APHID }
-const NAMES = ["裂颚黄蜂","重甲锹虫","棘背巨鼠","蚀液毒蝇","疾行蛛","渊甲虫后","巨型刺毛虫","赤腹母蚊","幻尘巨蛾","熔腹自爆蚁","变异蝗虫","小黑蚊","大型杀人蜂","剧毒蝎","小蚜虫"]
+enum { HORNET, BEETLE, RAT, SPITTER, MITE, QUEEN, CATERPILLAR, MOSQUITO, MOTH, ANT, LOCUST, MIDGE, KILLER_BEE, SCORPION, APHID, ROACH }
+const NAMES = ["裂颚黄蜂","重甲锹虫","棘背巨鼠","蚀液毒蝇","疾行蛛","渊甲虫后","巨型刺毛虫","赤腹母蚊","幻尘巨蛾","熔腹自爆蚁","变异蝗虫","耿直小咬","大型杀人蜂","剧毒蝎","弹蚜甜点","不死小强"]
+const CHARM_IMMUNE=[QUEEN,MIDGE]
 const BEETLE_HP=485.
-const HEALTH = [128.,BEETLE_HP,388.,205.,93.,5700.,320.,149.,540.,81.,145.,30.,BEETLE_HP*2.,820.,52.]
-const SPEED = [4.7,1.68,7.3,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,6.023*ANT_SPEED_FACTOR,4.13,6.3,10.4,5.65,2.48]
-const DAMAGE = [24.,58.,29.,38.,19.,84.,34.,31.,0.,62.,19.,22.,56.,46.,0.]
-const SIZE = [.69,1.34,1.74,.88,.73,2.35,1.11,1.03,1.78,.97,1.13,.44,1.66,1.31,.58]
-const RADII = [.79,1.75,1.98,1.09,.79,3.18,1.23,1.13,3.12,.95,1.18,.49,2.02,1.98,.72]
+const HEALTH = [128.,BEETLE_HP,388.,205.,93.,5700.,320.,149.,540.,81.,145.,30.,BEETLE_HP*2.,820.,52.,160.]
+const SPEED = [4.7,1.68,7.3,2.63,6.4,1.12,2.36,3.64,2.16*MOTH_FACTOR,6.023*ANT_SPEED_FACTOR,4.13,6.3,10.4,5.65,2.48,5.3]
+const DAMAGE = [24.,58.,29.,38.,19.,84.,34.,31.,0.,62.,19.,22.,56.,46.,0.,22.]
+const SIZE = [.69,1.34,1.74,.88,.73,2.35,1.11,1.03,1.78,.97,1.13,.44,1.66,1.31,.58,.85]
+const RADII = [.79,1.75,1.98,1.09,.79,3.18,1.23,1.13,3.12,.95,1.18,.49,2.02,1.98,.72,1.]
 const GNAW_PERIOD=.62
 const GNAW_DAMAGE=12.
 const WEB_RANGE=26.
-const LIFT = [0.,.91,.85,0.,.87,1.04,.89,0.,0.,.79,.77,0.,0.,.89,.91]
-const SCORE = [80,160,90,130,70,1200,155,115,200,95,120,40,420,360,45]
+const LIFT = [0.,.91,.85,0.,.87,1.04,.89,0.,0.,.79,.77,0.,0.,.89,.91,.6]
+const SCORE = [80,160,90,130,70,1200,155,115,200,95,120,40,420,360,45,110]
+const FEIGN_TIME=4.
+const FINISH_HP=50.
+const REVIVE_FRACTION=.6
+const RAGE_SPEED=1.8
 
 # The group survives its first casualty. It holds no references to the pests.
 class MidgeGroup:
@@ -68,8 +73,11 @@ var stunned=0.
 var recent=0.
 var pulse=0.
 var dead=false
+var feign_left=0.
+var revived=false
 var thorax
 var claws=[]
+var feelers=[]
 var wings=[]
 var tail
 var segments=[]
@@ -112,9 +120,11 @@ func setup(t,strength=1.,preview=false):
 	var models=library[t]
 	scale=Vector3.ONE*SIZE[t]*BODY_SCALE
 	thorax=F.place(self,models[0])
-	for j in 2:
+	for j in (6 if t==ROACH else 2):
 		claws.append(F.place(thorax,models[1+j]))
 		if flying: wings.append(F.place(thorax,models[3+j],Vector3((2*j-1)*.32,.36,.16),false))
+	if t==ROACH:
+		for j in 2:feelers.append(F.place(thorax,models[7+j],Vector3(.26*(2*j-1),.29,1.34)))
 	if t==CATERPILLAR:
 		for i in 7:
 			var part=F.place(self,models[3+i%2])
@@ -161,7 +171,17 @@ func craft():
 		KILLER_BEE: Colony.killer_bee(g)
 		SCORPION: Colony.scorpion(g)
 		APHID: Colony.aphid(g)
+		ROACH: Colony.roach(g)
 	var meshes=[g.mesh()]
+	if kind==ROACH:
+		for i in 6:
+			Colony.roach_leg(g,i)
+			meshes.append(g.mesh())
+		for s in [-1,1]:
+			Colony.roach_feeler(g,s)
+			meshes.append(g.mesh())
+		library[kind]=meshes
+		return
 	for side in [-1,1]:
 		build_legs(g,side)
 		meshes.append(g.mesh())
@@ -365,6 +385,45 @@ func build_legs(g,s):
 		if not flying and kind!=RAT:
 			g.tube(b,b+Vector3(s*.27,.22,.0),w,.01,bone,4)
 
+func feign():
+	feign_left=FEIGN_TIME
+	hp=FINISH_HP
+	charmed=0.
+	stunned=0.
+	heal_time=0.
+	cross_hits.clear()
+	thorax.rotation.x=0.
+	thorax.material_overlay=null
+
+func revive(allied):
+	if feign_left<=0.:return
+	feign_left=0.
+	revived=true
+	hp=max_hp if allied else max_hp*REVIVE_FRACTION
+	move_speed*=RAGE_SPEED
+	cooldown=.25
+	recent=1.5
+
+func animate_roach(dt,t,showcase):
+	var down=feign_left>0.
+	roll=move_toward(roll,PI if down else 0.,dt*13.)
+	thorax.rotation.z=roll+.035*sin(t)
+	thorax.position.y=.57*sin(roll)+.04*cos(t*2.)
+	for j in 2:
+		var s=j*2-1
+		feelers[j].rotation.z=s*(-.94*roll/PI+.1*sin(t*.37+s))
+		feelers[j].rotation.y=.16*cos(t*.43+s)
+	for i in 6:
+		var side=1 if i%2 else -1
+		# Front and rear legs alternate with the opposite middle leg.
+		var step=t+(PI if i in [1,2,5] else 0.)
+		if down:
+			var twitch=pow(maxf(0.,cos(clock*6.+i*2.2)),5.)*sin(clock*47.)
+			claws[i].rotation=Vector3(.38*twitch,side*.32,side*(-.42+.23*twitch))
+		else:
+			var stride=.45 if showcase else 1.
+			claws[i].rotation=Vector3(0.,side*.23*cos(step)*stride,side*.26*maxf(0.,sin(step))*stride)
+
 func animate(dt,showcase=false):
 	heal_time=maxf(0.,heal_time-dt)
 	clock+=dt
@@ -384,6 +443,7 @@ func animate(dt,showcase=false):
 	pulse=maxf(0,pulse-dt)
 	recent=maxf(0,recent-dt)
 	thorax.material_overlay=hit_material if pulse>0 else (ally_material if charmed>0 else null)
+	if kind==ROACH:animate_roach(dt,t,showcase)
 	if kind==CATERPILLAR:undulate()
 	if kind==MOTH:
 		for i in 2:

@@ -128,12 +128,26 @@ func test_charm():
 	victim.hp=5.
 	g.charmed_attack(victim,90.)
 	check(p.bonuses[S.CHARM]==13 and p.combat==13+Pest.SCORE[Pest.RAT],"overkill and kill score")
-	var target=bug(Pest.BEETLE)
-	var m=bug(Pest.MIDGE)
-	m.charmed=1.
-	g.Swarm.midge(g,m,.01)
-	check(m.dead and target.hp<target.max_hp and p.bonuses[S.CHARM]==51,"charmed midge")
 	check(p.combat==p.wave_points and g.manual_kills==0,"charm does not extend manual streak")
+
+func test_midge_immunity():
+	g.begin()
+	var m=bug(Pest.MIDGE)
+	m.target=Pest.CORE_EDGE
+	g.point_at(at)
+	g.update_camera(0.)
+	g.cast(0)
+	check(m.charmed==0. and g.cds[0]==0.,"immune flock alone does not spend Q")
+	var target=bug(Pest.APHID)
+	g.perks.owned=["scent"]
+	g.cast(0)
+	check(m.charmed==0. and target.charmed==8. and g.cds[0]>0.,"enhanced charm affects only the aphid")
+	var hp=g.hp
+	g.invasion(m,.05)
+	check(not m.dead and target.hp==target.max_hp and g.flights.is_empty(),"ignore charmed neighbor")
+	m.position=m.target
+	g.invasion(m,.05)
+	check(m.dead and g.hp==hp-Pest.DAMAGE[Pest.MIDGE] and g.points.bonuses[S.CHARM]==0,"ram core without charm points")
 
 func run():
 	g=load("res://main.tscn").instantiate()
@@ -144,5 +158,6 @@ func run():
 	test_shots()
 	test_accuracy()
 	test_charm()
+	test_midge_immunity()
 	print("Scoring test ", "FAILED" if failed else "OK")
 	g.shutdown(1 if failed else 0)

@@ -38,6 +38,7 @@ var last_trail
 var trail_timer=0.
 var burst_age=-1.
 var burst_hits
+var burst_pests=0
 var spine_hit=false
 
 func _init(type,start,end,seconds,strength,area,source,lock,is_player):

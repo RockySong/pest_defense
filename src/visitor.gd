@@ -8,12 +8,15 @@ enum { DRAGONFLY, FIREFLY, SCARAB }
 const NAMES=["蜻蜓","雷光萤火虫","镜甲金龟"]
 const FIRST=[2,1,2]
 const INTERVAL=[20,35,45]
+const FLEE_HITS=2
+const NEXT_WAIT_FACTOR=.65
 const STAY=[4.,6.,8.]
 var species=DRAGONFLY
 var stay=4.
 enum { ORBIT, HUNT, EXIT }
 
 var state=ORBIT
+var hits=0
 var radius=.86
 var last_position=Vector3.ZERO
 var center=Vector3.ZERO
@@ -50,7 +53,13 @@ func orbit_point():
 
 func befriend(duration):
 	state=HUNT
+	hits=0
 	time_left=duration
+
+func take_hit():
+	if state!=ORBIT:return
+	hits+=1
+	if hits>=FLEE_HITS:depart()
 
 func depart():
 	state=EXIT

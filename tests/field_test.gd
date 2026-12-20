@@ -38,12 +38,23 @@ func check_manual():
 	check(m.page==1,"next chapter")
 	key(KEY_F2)
 	check(m.tab==1,"F2 from manual")
+	check(m.viewer.actor.kind==g.Pest.APHID,"first pest")
+	key(KEY_LEFT)
+	check(m.viewer.actor.kind==g.Pest.QUEEN and m.page==15,"wrap to queen")
+	key(KEY_RIGHT)
+	check(m.viewer.actor.kind==g.Pest.APHID and m.page==0,"wrap to aphid")
 	for tab in 5:
 		m.choose("tab"+str(tab))
 		var names=m.titles(g)
 		check(names.size()==m.RECORDS[tab].size(),"missing entries")
 		for i in names.size():
 			m.choose("item"+str(i))
+			if tab==1:
+				var kind=m.viewer.actor.kind
+				check(names[i]==g.Pest.NAMES[kind] and names.count(names[i])==1,"unique matching pest model")
+				check("".join(m.wrapped[0])==m.RECORDS[1][kind][1],"matching pest description")
+				check(m.stats(g).begins_with("基础生命  %d "%g.Pest.HEALTH[kind]),"matching pest health")
+				check(m.stats(g).contains("魅惑免疫")==(kind in g.Pest.CHARM_IMMUNE),"matching charm immunity")
 			check(m.viewer.bounds.has_volume() and m.wrapped.size()==3,"model or text missing")
 			for lines in m.wrapped:check(lines.size()<=3,"text overflow")
 			g._process(.04)
@@ -70,7 +81,8 @@ func check_manual():
 	check(g.mode==g.PAUSE and not is_instance_valid(v),"return from book")
 	key(KEY_ESCAPE)
 	check(g.mode==g.PLAY and g.elapsed==elapsed and not g.firing,"battle advanced")
-	print("Manual: ",m.RECORDS[0].size()," chapters, 25 entries, input and paused battle checked")
+	check(m.RECORDS[1].size()==16,"pest atlas")
+	print("Manual: ",m.RECORDS[0].size()," chapters, 26 entries, input and paused battle checked")
 
 func check_waves():
 	var other=g.plan_aphids(78412)
@@ -82,6 +94,7 @@ func check_waves():
 		var seen=0
 		var last=0
 		var extras=0
+		var roaches=0
 		var groups={}
 		var settled=0
 		for step in 300:
@@ -91,6 +104,7 @@ func check_waves():
 			g.direct_wave(.5)
 			check(g.remaining_units()==total-settled,"inconsistent remaining count")
 			for e in g.bugs.slice(first):
+				if e.kind==g.Pest.ROACH:roaches+=1
 				if e.kind!=g.Pest.QUEEN:e.dead=true
 				if e.midge_group:
 					if groups.has(e.midge_group):continue
@@ -102,6 +116,7 @@ func check_waves():
 					last=seen
 				else:seen+=1
 		check(g.remaining==0 and seen==g.WAVES[i] and seen+extras==total,"incorrect spawn totals")
+		check(roaches==[0,4,6,8,10,12][i],"roach count")
 		check(seen-last<10 and groups.size()==2*ceili((i+1)*.5),"missing aphids or midges")
 		if i==5:
 			check(g.summoned>0,"test did not exercise queen reinforcements")

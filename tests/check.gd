@@ -28,8 +28,8 @@ func run():
 	print("map=",g.map_id,"  seed=",custom_seed,"  cruise=",cruise,"  support=",support)
 	var step=.05
 	var last_wave=0
-	var sampled=false
-	for i in 15200:
+	var sample=30
+	for i in 32000:
 		if g.mode!=g.PLAY:break
 		if not cruise:autoplay(g)
 		elif support and i%60==0:
@@ -42,11 +42,11 @@ func run():
 		g.tick(step)
 		if g.wave!=last_wave:
 			last_wave=g.wave
-			sampled=false
+			sample=30
 			print("wave ",g.wave,"  core ",snappedf(g.hp,1.),"  kills ",g.kills,"  seconds ",snappedf(g.elapsed,.01),"  combat ",g.points.combat)
-		if not sampled and i%5==0 and g.remaining_units()<=g.wave_total(g.wave-1)*.65:
-			sampled=true
-			print("wave ",g.wave,"  35% cleared, wave score ",g.points.wave_points)
+		if sample<=40 and i%5==0 and g.remaining_units()<=g.wave_total(g.wave-1)*(100-sample)/100.:
+			print("wave ",g.wave,"  ",sample,"% cleared, wave score ",g.points.wave_points)
+			sample+=5
 		if i%200==0:await get_tree().process_frame
 	var result="WIN" if g.mode==g.WIN else ("LOST" if g.mode==g.LOST else "TIMEOUT")
 	print("----- balance run [",g.LEVELS[g.difficulty],"] ",result," -----")

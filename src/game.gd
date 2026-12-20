@@ -11,13 +11,13 @@ const Hud=preload("res://src/hud.gd")
 const Scoring=preload("res://src/scoring.gd")
 enum { TITLE, PLAY, PAUSE, BOOK, WIN, LOST, STAGES }
 const CORE_HP=[1800.,2000.,900.]
-const WAVES=[90,114,144,168,192,216]
+const WAVES=[135,171,216,252,288,324]
 var aphid_schedule=[]
 var preview_map=-1
 var preview_schedule=[]
 var base_spawned=0
 var aphids_spawned=0
-const DENSITY=1.5
+const DENSITY=1.5*1.10
 # Waves 4-6 ramped up too fast, so their spawn density is eased by 10% / 16% / 25%.
 # Only the interval between groups grows; each group still spawns the same number of pests.
 const WAVE_DENSITY=[1.,1.,1.,.9,.84,.75]

@@ -8,6 +8,7 @@ const MOTH_WINDUP_DISTANCE=1.9*MOTH_FACTOR
 const MOTH_REACH=MOTH_STANDOFF+MOTH_WINDUP_DISTANCE
 const ANT_SPEED_FACTOR=1.67
 const ANT_ROLL_RADIUS=.52
+const ANT_BREATH_PERIOD=.8
 # Airborne locusts launch venom when closer than this to their ground objective (was 26, -20%).
 const LOCUST_RANGE=26.*.8
 # Pests fighting charmed pests with HEX bolts: half the old damage, range = 0.8x the moth's reach.
@@ -82,6 +83,7 @@ var wings=[]
 var tail
 var segments=[]
 var head_glow
+var abdomen_halo
 var air_time=0.
 var airborne=true
 var jump_phase=0.
@@ -120,6 +122,9 @@ func setup(t,strength=1.,preview=false):
 	var models=library[t]
 	scale=Vector3.ONE*SIZE[t]*BODY_SCALE
 	thorax=F.place(self,models[0])
+	if t==ANT:
+		abdomen_halo=F.lantern_halo(thorax,Colony.ANT_ABDOMEN,.86,Color("ff981e"))
+		light_abdomen()
 	for j in (6 if t==ROACH else 2):
 		claws.append(F.place(thorax,models[1+j]))
 		if flying: wings.append(F.place(thorax,models[3+j],Vector3((2*j-1)*.32,.36,.16),false))
@@ -158,7 +163,8 @@ func overlay(col):
 func craft():
 	var g=F.new()
 	match kind:
-		HORNET,SPITTER: build_flyer(g)
+		HORNET: build_hornet(g)
+		SPITTER: Colony.bottle_fly(g)
 		BEETLE,QUEEN: build_beetle(g)
 		RAT: build_rat(g)
 		MITE: build_spider(g)
@@ -207,10 +213,9 @@ func craft():
 		meshes.append(g.mesh())
 	library[kind]=meshes
 
-func build_flyer(g):
-	var acid=kind==SPITTER
-	var color=Color("91d431") if acid else gold
-	var glow=Color("93ff26") if acid else hot
+func build_hornet(g):
+	var color=gold
+	var glow=hot
 	var black=Color("1c192c")
 	g.egg(Vector3.ZERO,Vector3(.56,.56,.8),black,4,Basis.IDENTITY,14)
 	g.egg(Vector3(0,.14,.18),Vector3(.58,.49,.57),color)
@@ -220,7 +225,7 @@ func build_flyer(g):
 	for j in 7:
 		var f=j/6.
 		var p=Vector3(0,-.14-.64*f*f,-.72-1.51*f)
-		var size=(.39+.31*sin(f*PI)-.19*f)*(1.32 if acid else 1.)
+		var size=.39+.31*sin(f*PI)-.19*f
 		g.egg(p,Vector3(size,size,.43),[black,color,black,color,black,color,black][j],4,Basis(Vector3.RIGHT,-f*.49),14)
 		for s in [-1,1]:
 			if j%2==1: g.egg(p+Vector3(s*size*.87,.08,0),Vector3(.084,.18,.12),glow,2)
@@ -241,11 +246,11 @@ func build_flyer(g):
 		g.tube(Vector3(s*.36,-.62,1.57),Vector3(s*.13,-.49,1.58),.071,.001,bone,4)
 		for i in 3:
 			g.tube(Vector3(s*(.12+i*.085),-.36,1.32),Vector3(s*(.08+i*.073),-.57,1.49),.046,.002,bone,4)
-		if acid:
-			g.egg(Vector3(s*.34,-.45,.72),Vector3(.31,.36,.39),glow,2)
-			g.tube(Vector3(s*.39,.11,-.4),Vector3(s*.78,.92,-1.34),.21,.014,color,4)
 
 func build_wing(g,s):
+	if kind==SPITTER:
+		Colony.bottle_wing(g,s)
+		return
 	if kind==MOTH:
 		Colony.moth_wing(g,s)
 		return
@@ -369,6 +374,9 @@ func build_legs(g,s):
 			b=Vector3(s*(.76-f*.21),-.67,f*.92)
 			c=Vector3(s*(.97-f*.44),-1.32+abs(f)*.3,f*2.43-.22)
 			w=.083
+			if kind==SPITTER:
+				w=.058
+				col=Color("124342")
 		elif kind==RAT:
 			a.z=f*1.88
 			b=Vector3(s*.69,-.48,f*1.48)
@@ -379,7 +387,7 @@ func build_legs(g,s):
 			b=Vector3(s*(1.22+.31*cos(f*PI)),.72,f*2.6)
 			c=Vector3(s*1.87,-.92,f*4.01)
 		g.tube(a,b,w*1.32,w*.71,col,4)
-		g.egg(b,Vector3.ONE*w*1.02,gold if flying else col)
+		g.egg(b,Vector3.ONE*w*1.02,gold if flying and kind!=SPITTER else col)
 		g.tube(b,c,w*.87,w*.23,joint if kind!=RAT else col,4)
 		g.tube(c,c+Vector3(-.07*s,-.11,.26),w*.49,.002,Color("ca8565") if kind==RAT else joint,4)
 		if not flying and kind!=RAT:
@@ -424,6 +432,11 @@ func animate_roach(dt,t,showcase):
 			var stride=.45 if showcase else 1.
 			claws[i].rotation=Vector3(0.,side*.23*cos(step)*stride,side*.26*maxf(0.,sin(step))*stride)
 
+func light_abdomen():
+	var breath=.5-.5*cos(TAU*clock/ANT_BREATH_PERIOD+phase)
+	thorax.set_instance_shader_parameter("radiance",lerpf(.46,6.8,breath))
+	abdomen_halo.set_instance_shader_parameter("power",breath*breath)
+
 func animate(dt,showcase=false):
 	heal_time=maxf(0.,heal_time-dt)
 	clock+=dt
@@ -457,6 +470,7 @@ func animate(dt,showcase=false):
 			wings[i].rotation.z=side*(.27+.56*sin(clock*34.)) if airborne else -.31*side
 			if not airborne:claws[i].rotation.x=.42*sin(TAU*jump_phase)
 	if kind==ANT:
+		light_abdomen()
 		thorax.rotation.x=roll
 		thorax.rotation.z=.044*cos(t)+sway
 		thorax.scale.z=1.+.061*sin(clock*18.)

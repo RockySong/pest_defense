@@ -7,13 +7,17 @@ from pathlib import Path
 import sys
 import numpy as np
 import subprocess
-from scipy.signal import butter, sosfilt, oaconvolve
+from scipy.signal import butter, sosfilt, oaconvolve, lfilter
 
 OUT = Path(__file__).resolve().parents[1] / "sound"
 SR = 44100
 PI = np.pi
 sin = np.sin
 tau = 2 * PI
+FG_BODY_GAIN = 10**(3/20)
+FG_SKIN = 1.15
+FG_STICK = .35
+FG_RIM = .116
 
 
 def seconds(n):
@@ -47,7 +51,8 @@ def voice(name, note, ms, side):
     length = ms * .001
     release = {"air": .88, "horn": .36, "strings": .55, "keys": 1.4, "bell": 1.35,
                "pluck": .28, "lead": .22, "reed": .25, "bow": .11,
-               "axe": .16, "choir": .68, "roar": .48}.get(name, .055)
+               "axe": .16, "choir": .68, "roar": .48, "solo": .24,
+               "glass": .62, "pulse": .105}.get(name, .055)
     t = seconds(length + release)
     f = hz(note)
     p = t*f
@@ -82,6 +87,24 @@ def voice(name, note, ms, side):
         x += .21*noise(t,900,5800,note+side)*np.exp(-95*t)
         x = np.tanh(3.6*x+.44*sin(tau*1.996*p))
         y = (.79*filt(x,[180,3700],"band",3)+.19*sin(tau*2*p))*(.72+.31*np.exp(-17*t))
+    elif name=="solo":
+        # A singing string lead. Let the bow settle before vibrato enters.
+        phase = p+f*.00073*np.exp(-32*t)+1.32*vibrato+.013*sin(18*t)
+        x = .61*sin(tau*phase)+.32*sin(2*tau*phase)+.17*sin(3*tau*phase)
+        x += .43*saw(phase+.23)+.28*saw(phase*1.003+.24)
+        x += .044*noise(t,2000,6400,note+12)*np.exp(-17*t)
+        y = filt(x,4400)+.35*filt(x,[1650,3150],"band")
+        y *= np.minimum(1.,t/.039)*(.86+.105*sin(6*t))
+    elif name=="glass":
+        # Tuned mallet with a transient FM attack and a slower, pure tail.
+        mod = (2.8*np.exp(-29*t)+.19)*sin(tau*p*3.016)
+        y = sin(tau*p+mod)+.31*sin(tau*2.001*p)*np.exp(-6*t)
+        y = filt(y,5100)*np.exp(-4.5*t)
+    elif name=="pulse":
+        width = .36+.11*sin(7*t+side)
+        x = saw(p)-saw(p+width)+.54*(saw(p*1.004)-saw(p*1.004+.37))
+        y = .58*filt(x,3200)+.31*sin(tau*p)
+        y *= .78+.22*np.exp(-23*t)
     elif name=="choir":
         # Synthetic open vowels, with a separate drifting ensemble on each side.
         x = np.zeros_like(t)
@@ -183,6 +206,37 @@ def percussion(name):
     return y.astype("float32")
 
 
+@lru_cache(None)
+def fg_skin():
+    """Return the auditioned FG skin and its isolated 164 Hz body."""
+    t=seconds(.95)
+    env=(1-np.exp(-t/.0034))**1.35*np.exp(-7.95*t)
+    phase=tau*164.41*t-.09
+    body=sin(phase+.065*np.exp(-154*t)*sin(2*phase))*env
+    hiss=noise(t,440,14400,528)
+    hiss=.55*hiss+.45*filt(hiss,8200)
+    hiss*=(.091*np.exp(-20*t)+.034*np.exp(-3.9*t))*(1-np.exp(-t/.00073))
+    skin=body+hiss
+    for x in (body,skin):
+        x[-2700:]*=np.linspace(1,0,2700)
+    return skin.astype("float32"),body.astype("float32")
+
+
+@lru_cache(None)
+def fg_snap(name):
+    # Notch the wire noise without dulling the stick attack.
+    x=percussion(name)
+    for center,q,db in [(3420,1.18,-4.6),(6750,1.28,-3.1),(10400,1.,-1.9)]:
+        w=tau*center/SR
+        a=10**(db/40)
+        alpha=sin(w)/(2*q)
+        b=-2*np.cos(w)
+        x=lfilter([1+alpha*a,b,1-alpha*a],[1+alpha/a,b,1-alpha/a],x)
+    x=(x*(.91 if name=="rim" else 1.04)).astype("float32")
+    t=np.arange(len(x))/SR
+    return filt(x,370,"high")*(.29+.71*np.exp(-29*t))
+
+
 class Track:
     def __init__(self, bpm, bars, ending=False):
         self.beat=60/bpm
@@ -190,6 +244,7 @@ class Track:
         self.n=round(self.beat*4*bars*SR)
         self.dry=np.zeros((self.n,2),np.float32)
         self.wet=np.zeros_like(self.dry)
+        self.body=np.zeros_like(self.dry)
         self.echo=np.zeros_like(self.dry)
         self.duck=np.ones(self.n,np.float32)
 
@@ -211,9 +266,23 @@ class Track:
         buf=self.echo if delay else self.wet
         self.mix(buf,start,x,pan,level)
 
+    def stick(self, name, start, level, pan=0):
+        # Secondary hits in a flam use only the stick, avoiding two almost
+        # simultaneous copies of the same resonant tone.
+        rim=name=="rim"
+        self.mix(self.dry if rim else self.wet,start,fg_snap(name),pan,
+                 level*(FG_RIM if rim else FG_STICK))
+
     def hit(self, name, start, level, pan=0):
+        if name in ("snare","march","rim"):
+            if name!="rim":
+                skin,body=fg_skin()
+                self.mix(self.wet,start,skin,pan,level*FG_SKIN)
+                self.mix(self.body,start,body,pan,level*FG_SKIN)
+            self.stick(name,start,level,pan)
+            return
         x=percussion(name)
-        dry=name in ("kick","hat","open","rim","ride")
+        dry=name in ("kick","hat","open","ride")
         self.mix(self.dry if dry else self.wet,start,x,pan,level)
         if name=="kick":
             # Leave transient space for the low drum without ducking the hats.
@@ -235,12 +304,7 @@ class Track:
     def lift(self, at):
         self.hit("lift",at-1.49/self.beat,.172,-.2)
 
-    def finish(self, name):
-        for i,amp in enumerate([.23,.12,.064],1):
-            tap=np.roll(self.echo[:,::-1] if i%2 else self.echo,round(i*.75*self.beat*SR),axis=0)
-            if not self.loop:tap[:round(i*.75*self.beat*SR)]=0
-            self.wet+=amp*tap
-        self.wet+=self.echo
+    def pre_master(self, dry, wet):
         # Decorrelated room with early reflections. Wrap all tails into beat one.
         t=seconds(1.61)
         for side in (0,1):
@@ -249,24 +313,40 @@ class Track:
             ir*=.29/np.linalg.norm(ir)
             for ms,vol in [(17,.128),(43,.082),(78,.06)]:
                 ir[round((ms+side*9)*.001*SR)]+=vol
-            src=self.wet[:,side]*.71+self.wet[:,1-side]*.29
+            src=wet[:,side]*.71+wet[:,1-side]*.29
             room=oaconvolve(src,ir.astype("float32"))
             if self.loop:room[:len(ir)-1]+=room[self.n:]
-            self.dry[:,side]+=(self.wet[:,side]+room[:self.n])*self.duck
-        mix=filt(self.dry,32,"high")
+            dry[:,side]+=(wet[:,side]+room[:self.n])*self.duck
+        mix=filt(dry,32,"high")
         if self.loop:
             # Cross the file boundary without resetting the high-pass response.
-            mixed=filt(np.vstack((self.dry[-SR:],self.dry[:SR])),32,"high")
+            mixed=filt(np.vstack((dry[-SR:],dry[:SR])),32,"high")
             mix[:SR]=mixed[SR:]
         else:
             mix[-SR*2:]*=np.linspace(1,0,SR*2)[:,None]
+        return mix
+
+    def finish(self, name):
+        for i,amp in enumerate([.23,.12,.064],1):
+            tap=np.roll(self.echo[:,::-1] if i%2 else self.echo,round(i*.75*self.beat*SR),axis=0)
+            if not self.loop:tap[:round(i*.75*self.beat*SR)]=0
+            self.wet+=amp*tap
+        self.wet+=self.echo
+        mix=self.pre_master(self.dry,self.wet)
+        # Lock the master gain to FG at 0 dB, just as in the listening test.
+        # The extra 3 dB applies only to the body, including its room return.
         gain=.198/np.mean(mix**2)**.5
+        body=self.pre_master(np.zeros_like(self.body),self.body)
+        mix+=body*(FG_BODY_GAIN-1)
         mix=.86*np.tanh(gain*mix/.86)
+        self.encode(name,mix)
+        voice.cache_clear()
+
+    def encode(self,name,mix):
         subprocess.run(["ffmpeg","-v","error","-y","-f","f32le","-ar",str(SR),
                         "-ac","2","-i","pipe:0","-c:a","libvorbis","-q:a","5",
                         str(OUT/(name+".ogg"))],input=mix.astype("<f4").tobytes(),check=True)
         print(name,round(len(mix)/SR,2),"sec",round(10*np.log10((mix**2).mean()),2),"dB RMS",flush=True)
-        voice.cache_clear()
 
 # D minor • 144 BPM. Gated guitar downstrokes, a wide synth refrain and a
 # stripped bridge. The final A major resolves into D minor across the seam.
@@ -372,8 +452,8 @@ def overrun():
             kicks=[[0,2.5],[0,1.75,2.5],[0,.75,2.5],[0,1.5,2.25,3.5]][bar%4]
             for t in kicks:s.hit("kick",a+t,1. if t==0 else .87)
             for t in [1,3]:
-                s.hit("rim",a+t,.8)
-                s.hit("snare",a+t+.016,.44,-.25)
+                s.hit("snare",a+t,.8)
+                s.hit("rim",a+t+.016,.44,-.25)
             for t in ([1.73,2.02,3.77] if bar%2==0 else [.76,2.23,3.48]):
                 s.hit("rim",a+t,.182,.46)
             for j in range(16):
@@ -455,7 +535,7 @@ def last_stand():
                 s.hit("floor" if j%2==0 else "tom",a+t,[.72,.44,.35,.72,.41][j],.55 if j%2 else -.6)
             for t in [1,3]:
                 s.hit("march",a+t,.77)
-                s.hit("snare",a+t+.035,.32,.48)
+                s.stick("snare",a+t+.035,.32,.48)
             for j in range(12):
                 if crest or j%3==0:s.hit("ride" if j%3==0 else "hat",a+j/3,.092 if j%3==0 else .064,-.63)
             if i%4==3 or 40<=bar<48:
@@ -526,6 +606,7 @@ def defeat():
     s.hit("stomp",0,1.2)
     s.hit("crash",0,.23,-.6)
     s.hit("floor",.72,.51,.5)
+    s.hit("snare",.72,.22,.5)
     for a,r,chord,length in [(0,38,[50,57,62,65],3.45),(4,36,[48,55,60,64],1.85),
                              (6,34,[46,53,57,62],3.5),(10,33,[45,52,57,61],1.8),
                              (12,38,[50,57,62,65],3.37)]:
@@ -577,7 +658,7 @@ def breach():
             s.play("motor",a+t,n,.52 if half else .39,.49)
         for t in ([2] if half else [1,3]):
             s.hit("snare",a+t,.92)
-            s.hit("march",a+t+.034,.35,-.33)
+            s.stick("march",a+t+.034,.35,-.33)
         for j in range(8):
             s.hit("open" if j%2 and solo else "hat",a+j*.5,.131 if j%2 else .09,-.47)
         if i in (3,7):
@@ -638,7 +719,7 @@ def updraft():
         if bar in (7,23,31,39,55,63):s.lift(a+4)
         if glide:
             s.hit("stomp",a,.78)
-            s.hit("rim",a+2,.42,-.3)
+            s.hit("snare",a+2,.32,-.3)
             s.play("sub",a,r,3.8,.46)
         else:
             for j in range(4):
@@ -711,7 +792,7 @@ def daybreak():
                 s.hit("kick",a+t,.88 if t%2==0 else .58)
             for t in [1,3]:
                 s.hit("snare",a+t,.87)
-                s.hit("march",a+t+.03,.36,.45)
+                s.stick("march",a+t+.03,.36,.45)
             for j in range(8):
                 s.hit("ride" if charge and j%2==0 else "hat",a+.5*j,.099 if j%2 else .119,.56)
             if i%4==3 or 40<=bar<48:
@@ -792,7 +873,7 @@ def abyss():
             s.hit("floor",a+t+.035,.52,.58 if t<2 else -.58)
         for t in ([1,3] if hunt else [2]):
             s.hit("march",a+t,.88)
-            s.hit("snare",a+t+.045,.4,-.35)
+            s.stick("snare",a+t+.045,.4,-.35)
         if i%4==3:
             for j in range(6):
                 s.hit("tom" if j<3 else "floor",a+3+j/6,.53+j*.066,.63-.21*j)

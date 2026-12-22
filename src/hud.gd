@@ -24,6 +24,7 @@ var buttons=[]
 var shade
 var vertical
 var lower
+var perk_glow=ColorRect.new()
 var ratio=1.
 var offset=Vector2.ZERO
 var pointer=Vector2.ZERO
@@ -48,6 +49,12 @@ func _ready():
 	lower=fade(true)
 	lower.fill_from=Vector2(0,1)
 	lower.fill_to=Vector2.ZERO
+	add_child(perk_glow)
+	perk_glow.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	perk_glow.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	perk_glow.visible=false
+	perk_glow.material=ShaderMaterial.new()
+	perk_glow.material.shader=preload("res://src/perk_glow.gdshader")
 
 func fade(vert):
 	var tex=GradientTexture2D.new()
@@ -110,6 +117,9 @@ func button(x,y,w,h,label,action,key="",main=false):
 
 func _draw():
 	buttons.clear()
+	perk_glow.visible=game.mode==game.PLAY and game.perk_flare>0.
+	if perk_glow.visible:
+		perk_glow.material.set_shader_parameter("phase",1.-game.perk_flare/game.PERK_FLARE_TIME)
 	bounds=get_viewport_rect().size
 	ratio=minf(bounds.x/1600.,bounds.y/900.)
 	offset=(bounds-Vector2(1600,900)*ratio)*.5

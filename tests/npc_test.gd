@@ -111,6 +111,107 @@ func test_visitor_balance():
 	g.hasten_visitor()
 	check(g.visitor_meters==[19,34,44],"minimum one target")
 
+func test_dragonfly_pair():
+	g.begin(2)
+	var dragon=visitor(V.DRAGONFLY)
+	var moth=pest(Pest.MOTH,Vector3.LEFT*9.)
+	var fly=pest(Pest.SPITTER,Vector3.RIGHT*9.)
+	var spare=pest(Pest.HORNET,Vector3.RIGHT*13.)
+	var converted=pest(Pest.MOTH,Vector3.RIGHT*2.)
+	g.point_at(spot)
+	g.update_camera(0.)
+	g.cast(0)
+	check(converted.charmed>0. and g.visitors.size()==2,"one mate after charm")
+	var mate=g.visitors.back()
+	check(mate.is_mate and not dragon.is_mate and mate.body.mesh!=dragon.body.mesh,"separate mate palette")
+	check(mate.state==V.HUNT and mate.time_left==dragon.time_left and not g.can_hit(mate,true),"allied mate")
+	check(g.visitor_meters==[7,1,1],"one arrival bonus for the pair")
+	check(dragon.prey==moth and mate.prey==fly,"split the highest HP prey")
+	check(not g.camera.is_position_in_frustum(mate.position),"mate starts outside the frame")
+	g.hurt(fly,fly.hp,0)
+	g.advance_visitors(.02)
+	check(mate.state==V.EXIT and dragon.state==V.HUNT and dragon.partner==null,"lost prey releases partner")
+	for i in 15:g.advance_visitors(.05)
+	check(g.visitors.size()==2 and not mate.cargo and dragon.cargo==moth and dragon.state==V.EXIT,"solo exit")
+	check(g.kills==2 and g.manual_kills==1 and g.bugs.has(converted) and not spare.dead,"no retarget")
+	g.begin(2)
+	dragon=visitor(V.DRAGONFLY)
+	pest(Pest.KILLER_BEE)
+	pest(Pest.LOCUST).airborne=false
+	var group=Pest.MidgeGroup.new(2)
+	var one=pest(Pest.MIDGE,Vector3.LEFT*10.)
+	one.midge_group=group
+	dragon.befriend(6.)
+	dragon.advance(g,.01)
+	check(g.visitors.size()==1 and dragon.prey==one,"one edible target")
+	var two=pest(Pest.MIDGE,Vector3.RIGHT*10.)
+	two.midge_group=group
+	dragon.advance(g,.01)
+	check(g.visitors.size()==2,"mate joins when second prey arrives")
+	mate=g.visitors.back()
+	for i in 30:g.advance_visitors(.05)
+	check(dragon.cargo==one and mate.cargo==two and g.kills==1,"two captures, one flock kill")
+
+func test_rendezvous():
+	for reverse in [false,true]:
+		g.begin(2)
+		var dragon=visitor(V.DRAGONFLY)
+		var first=pest(Pest.MOTH,Vector3.LEFT*7.)
+		var second=pest(Pest.SPITTER,Vector3.RIGHT*12.)
+		g.point_at(spot)
+		g.update_camera(.01)
+		dragon.befriend(6.)
+		dragon.plan_hunt(g)
+		var mate=g.visitors.back()
+		check(not g.camera.is_position_in_frustum(mate.position),"offscreen start")
+		for i in 16:g.advance_visitors(.02)
+		check(g.camera.is_position_in_frustum(mate.position) and mate.state==V.HUNT,"visible entry before catch")
+		check(dragon.state==V.WAIT and dragon.cargo==first and not dragon.prey,"first catch waits")
+		var hold=dragon.position
+		if reverse:
+			g.point_at(second.position)
+			g.update_camera(.01)
+		for i in 80:
+			g.advance_visitors(.02)
+			if mate.cargo:break
+			check(dragon.position==hold,"no drift while waiting")
+		var mover=dragon if reverse else mate
+		var anchor=mate if reverse else dragon
+		check(mate.cargo==second and mover.state==V.REGROUP and anchor.state==V.WAIT,"screen center at second catch")
+		var at=anchor.position
+		var gap=mover.position.distance_to(at)
+		g.remaining=0
+		g.tick(.02)
+		check(g.intermission>0. and g.visitors.size()==2,"keep pair across wave clear")
+		check(anchor.position==at and mover.position.distance_to(at)<gap,"only distant hunter approaches")
+		for i in 60:
+			g.tick(.02)
+			if mover.state==V.EXIT:break
+		check(mover.state==V.EXIT and anchor.state==V.EXIT and mover.escape_dir==anchor.escape_dir,"joint exit")
+		check(anchor.position==at and mover.time_left==anchor.time_left,"both launch on the same tick")
+		check(mover.position.distance_to(anchor.position)<7.,"side by side at departure")
+		var formation=mover.position-anchor.position
+		g.tick(.04)
+		check((mover.position-anchor.position).is_equal_approx(formation),"formation holds during exit")
+		for i in 50:g.tick(.05)
+		check(g.visitors.is_empty(),"both hunters and cargo cleaned up")
+
+func test_wait_interrupted():
+	g.begin(2)
+	var dragon=visitor(V.DRAGONFLY)
+	pest(Pest.MOTH,Vector3.LEFT*3.)
+	var fly=pest(Pest.SPITTER,Vector3.RIGHT*7.)
+	dragon.befriend(6.)
+	dragon.plan_hunt(g)
+	var mate=g.visitors.back()
+	g.advance_visitors(.15)
+	check(dragon.state==V.WAIT,"already holding prey")
+	g.hurt(fly,fly.hp,0)
+	g.bugs.erase(fly)
+	fly.free()
+	g.advance_visitors(.02)
+	check(dragon.state==V.EXIT and mate.state==V.EXIT and not mate.cargo,"waiting ends if prey freed")
+
 func test_chain():
 	g.begin()
 	var npc=visitor(V.FIREFLY)
@@ -185,6 +286,9 @@ func run():
 	g.set_process(false)
 	test_visitors()
 	test_visitor_balance()
+	test_dragonfly_pair()
+	test_rendezvous()
+	test_wait_interrupted()
 	test_chain()
 	test_shield()
 	print("NPC test ", "FAILED" if failed else "OK")

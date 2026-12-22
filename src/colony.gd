@@ -1,9 +1,11 @@
 extends RefCounted
+const F=preload("res://src/forge.gd")
 # Procedural pest meshes. Forward is local +Z.
 const DARK=Color("231935")
 const PLUM=Color("542759")
 const CREAM=Color("ffd99d")
 const FIRE=Color("ff5722")
+const ANT_ABDOMEN=Vector3(0,.42,-1.22)
 const JADE=Color("5a8536")
 const VENOM=Color("baff38")
 const CHITIN=Color("40306b")
@@ -190,16 +192,77 @@ static func moth_wing(g,s):
 			g.egg(center+Vector3.BACK*(.062*k),Vector3(size,size*.95,.091),[DARK,CREAM,Color("1f8c89"),DARK][k],0,Basis.IDENTITY,14)
 		g.egg(center+Vector3(-.093*s,.056,.25),Vector3(.093,.108,.055),Color("86ffff"),2)
 		
+static func bottle_fly(g):
+	var ink=Color("102234")
+	var teal=Color("079d86")
+	var jade=Color("16d598")
+	# Broad overlapping plates, with a blue-green edge along the back.
+	for i in 3:
+		var r=[.73,.72,.61][i]
+		g.egg(Vector3(0,.065,-.64-.36*i),Vector3(r,r*.91,.58),[jade,teal,Color("088a87")][i],4,Basis.IDENTITY,18)
+	g.egg(Vector3(0,.09,.11),Vector3(.74,.73,.84),teal,4,Basis.IDENTITY,18)
+	g.egg(Vector3(0,.06,.98),Vector3(.77,.62,.53),ink,4,Basis.IDENTITY,16)
+	g.egg(Vector3(0,.02,1.32),Vector3(.28,.44,.21),Color("74b9a6"))
+	# Short sponging mouthparts and an acid droplet.
+	g.tube(Vector3(0,-.26,1.29),Vector3(0,-.67,1.53),.16,.086,ink,4)
+	g.egg(Vector3(0,-.67,1.53),Vector3(.154,.093,.118),Color("245352"))
+	g.egg(Vector3(0,-.76,1.55),Vector3(.076,.105,.076),VENOM,2)
+	for s in [-1,1]:
+		g.egg(Vector3(.32*s,.63,.07),Vector3(.19,.146,.51),jade,4,Basis(Vector3.UP,.21*s))
+		for j in 5:
+			var root=Vector3(.51*s,.53,.35-j*.19)
+			g.tube(root,root+Vector3(.15*s,.19,-.14),.032,0.,ink,4,5)
+		var eye=Vector3(.445*s,.123,1.235)
+		var tilt=Basis(Vector3.UP,s*.51)*Basis(Vector3.BACK,-s*.17)
+		g.egg(eye,Vector3(.445,.569,.354),Color("530d2a"),4,tilt,18)
+		compound_eye(g,eye+tilt.z*.055,tilt)
+		var tip=Vector3(.105*s,.17,1.54)
+		g.rod(Vector3(.08*s,.18,1.4),tip,.042,ink,4,6)
+		g.egg(tip,Vector3(.066,.109,.068),ink)
+		g.tube(tip,tip+Vector3(.13*s,.29,.065),.023,0.,ink,4,5)
+
+static func compound_eye(g,center,tilt):
+	# Stagger the latitude rings so the highlights break across tiny facets.
+	var prev=[]
+	for j in 13:
+		var row=[]
+		var lat=lerpf(-PI*.5,PI*.5,j/12.)
+		for i in 24:
+			var a=TAU*(i+.5*(j%2))/24.
+			row.append(center+tilt*Vector3(.44*cos(lat)*sin(a),.55*sin(lat),.35*cos(lat)*cos(a)))
+		if j>0:
+			for i in 24:
+				var k=(i+1)%24
+				var red=Color("c70824").lerp(Color("ff3928"),.04*j+.23*(1.+sin(i*9.+j*4.)))
+				if j>1:g.tri(prev[i],row[i if j%2 else k],prev[k],red,4)
+				if j<12:g.tri(prev[k if j%2 else i],row[i],row[k],red.darkened(.07),4)
+		prev=row
+	g.egg(center+tilt*Vector3(-.095,.248,.304),Vector3(.055,.072,.026),Color("ffb8a1"),2,tilt)
+
+static func bottle_wing(g,s):
+	var edge=Color("26525a")
+	var rim=[Vector3.ZERO,Vector3(.93*s,.14,.02),Vector3(1.96*s,.27,-.44),
+		Vector3(2.29*s,.31,-.82),Vector3(2.27*s,.29,-1.14),Vector3(1.98*s,.23,-1.4),
+		Vector3(1.46*s,.16,-1.47),Vector3(.74*s,.07,-1.22),Vector3(.21*s,.02,-.63)]
+	var hub=Vector3(1.12*s,.16,-.66)
+	for i in rim.size():
+		var a=rim[i]
+		var b=rim[(i+1)%rim.size()]
+		g.tri(hub,a,b,Color(.61,.95,1.,.39 if i<4 else .27),3)
+		g.rod(a,b,.022 if i<3 else .012,edge,1,5)
+		if i in [0,2,4,6,7]:g.rod(a,hub,.011,edge,1,5)
+	g.rod(rim[0],rim[2],.013,edge,1,5)
+
 static func ant(g):
 	var red=Color("883128")
 	g.egg(Vector3(0,.0,.05),Vector3(.42,.47,.65),red)
 	g.egg(Vector3(0,.08,.87),Vector3(.55,.47,.51),DARK)
 	g.egg(Vector3(0,.06,-.61),Vector3(.3,.28,.41),DARK)
-	g.egg(Vector3(0,.42,-1.22),Vector3(.774,.805,.965),FIRE,2,Basis.IDENTITY,12)
+	g.egg(ANT_ABDOMEN,Vector3(.774,.805,.965),Color("ff6310"),F.LANTERN,Basis.IDENTITY,16)
 	for i in 4:
 		var z=-.7-i*.334
-		var r=[.648,.804,.815,.717][i]
-		g.rod(Vector3(0,.42,z),Vector3(0,.42,z-.138),r,Color("522333"),4,12)
+		var r=[.76,.84,.84,.74][i]
+		g.rod(Vector3(0,.42,z),Vector3(0,.42,z-.124),r,Color("522333"),4,16)
 	for s in [-1,1]:
 		g.egg(Vector3(.39*s,.19,1.155),Vector3(.174,.119,.155),FIRE,2)
 		g.tube(Vector3(.314*s,-.11,1.16),Vector3(.49*s,-.22,1.63),.135,.077,red,4)

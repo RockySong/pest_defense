@@ -47,8 +47,16 @@ func selection():
 
 func inputs():
 	g.begin()
-	g.points.earn(Run.BASE)
+	g.points.earn(Run.BASE-1)
 	g.tick(.02)
+	check(g.perk_flare==0.,"no early flare")
+	g.points.earn(1)
+	g.tick(.02)
+	check(g.perk_flare==.4,"unlock starts flare")
+	for i in 7:g.tick(.05)
+	check(is_equal_approx(g.perk_flare,.05),"no repeated flare")
+	g.tick(.05)
+	check(is_zero_approx(g.perk_flare) and g.perks.pending()==1,"flare ends after 400 ms")
 	g.firing=true
 	g.zoom=true
 	key(KEY_P)
@@ -76,7 +84,9 @@ func inputs():
 	g.remaining=0
 	g.direct_wave(.01)
 	check(g.perks.pending()==1 and g.intermission>0,"fallback")
+	check(g.perk_flare==.4,"intermission flare")
 	g.open_perks()
+	check(g.perk_flare==0.,"menu clears flare")
 	g.perk_action("pick0")
 	var chosen=g.perks.owned.duplicate()
 	g.start_wave()

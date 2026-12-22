@@ -13,7 +13,7 @@ const NEXT_WAIT_FACTOR=.65
 const STAY=[4.,6.,8.]
 var species=DRAGONFLY
 var stay=4.
-enum { ORBIT, HUNT, EXIT }
+enum { ORBIT, HUNT, EXIT, WAIT, REGROUP }
 
 var state=ORBIT
 var hits=0
@@ -70,11 +70,12 @@ func depart():
 func advance(g,dt):
 	last_position=position
 	age+=dt
-	time_left-=dt
-	if state!=EXIT and time_left<=0.:depart()
+	if state not in [WAIT,REGROUP]:
+		time_left-=dt
+		if state!=EXIT and time_left<=0.:depart()
 	match state:
 		ORBIT:position=orbit_point()
-		HUNT:hunt(g,dt)
+		HUNT,WAIT,REGROUP:hunt(g,dt)
 		EXIT:
 			position+=escape_dir*dt*56.
 			g.fx.beam(last_position,position,FRIEND if cargo else AQUA,.046,.13,.7)

@@ -2,10 +2,13 @@ extends "res://src/visitor.gd"
 
 const GOLD=Color("ffbc39")
 const ARC=Color("43efff")
+const FLASH_PERIOD=1.
+const FLASH_TIME=.2
 static var cache={}
 var pulse_in=0.
 var pulses=0
 var lantern
+var abdomen_halo
 var floor_height=0.
 
 func _init(type):
@@ -20,7 +23,10 @@ func setup(p,preview=false):
 	for i in 2:
 		legs.append(F.place(body,parts[1+i]))
 		wings.append(F.place(body,parts[3+i],Vector3((i*2-1)*.38,.3,.22),false))
-	if species==FIREFLY:lantern=F.place(body,parts[5],Vector3(0,0,-1.1),false)
+	if species==FIREFLY:
+		lantern=F.place(body,parts[5],Vector3(0,0,-1.1),false)
+		abdomen_halo=F.lantern_halo(lantern,Vector3.ZERO,.67,Color.CYAN)
+		update_lantern()
 
 func craft():
 	var g=F.new()
@@ -74,8 +80,8 @@ func craft():
 		g.rod(corners[2],tip,.041,shine,F.LIGHT)
 		parts.append(g.mesh())
 	if not gold:
-		g.egg(Vector3.ZERO,Vector3(.51,.49,.73),Color("24ed96"),F.LIGHT)
-		g.egg(Vector3.ZERO,Vector3(.61,.59,.85),Color(.25,1.,.83,.28),F.MEMBRANE)
+		g.egg(Vector3.ZERO,Vector3(.51,.49,.73),Color.CYAN,F.LANTERN)
+		g.egg(Vector3.ZERO,Vector3(.61,.59,.85),Color(.08,.73,1.,.14),F.MEMBRANE)
 		for j in 3:
 			var a=Vector3(0,0,-.28+.28*j)
 			g.rod(a,a+Vector3.BACK*.057,.519,shell,F.SHELL,12)
@@ -88,9 +94,16 @@ func orbit_point():
 		p.y=lerpf(floor_height+.96,center.y,clampf(.72+sin(phase+age*1.6),0.,1.))
 	return p
 
+func update_lantern():
+	# Keep exact frame boundaries (e.g. 1.2 seconds) on the next state.
+	var lit=fposmod(age+.000001,FLASH_PERIOD)<FLASH_TIME
+	lantern.set_instance_shader_parameter("radiance",11. if lit else .085)
+	abdomen_halo.visible=lit
+	abdomen_halo.set_instance_shader_parameter("power",1. if lit else 0.)
+
 func animate_wings(preview):
 	super.animate_wings(preview)
-	if lantern:lantern.scale=Vector3.ONE*(1.+.09*sin(age*6.))
+	if lantern:update_lantern()
 	if species==SCARAB and not preview and (state==EXIT or (state==ORBIT and position.y<floor_height+1.5)):
 		for side in 2:
 			wings[side].rotation.y=-(side*2-1)*.89

@@ -20,6 +20,8 @@ var bounty=Bounty.new()
 var bounty_ready_at=0.
 var perks=PerkRun.new()
 var before_perks=PLAY
+const PERK_FLARE_TIME=.4
+var perk_flare=0.
 const CORE_HP=[1800.,2000.,900.]
 const WAVES=[135,171,216,252,288,324]
 var aphid_schedule=[]
@@ -28,6 +30,8 @@ var preview_schedule=[]
 var base_spawned=0
 var aphids_spawned=0
 const DENSITY=1.5*1.05
+# Scale 5, 6, 7, 8 by 1.5, splitting half units equally up and down.
+const MIDGE_FLOCK_SIZES=[7,8,9,9,10,11,12,12]
 # Waves 4-6 ramped up too fast, so their spawn density is eased by 10% / 16% / 25%.
 # Only the interval between groups grows; each group still spawns the same number of pests.
 const WAVE_DENSITY=[1.,1.,1.,.9,.84,.75]
@@ -276,13 +280,32 @@ func apply_quality():
 	for n in valley.get_children():
 		if n is DirectionalLight3D and n.light_energy>1: n.shadow_enabled=quality>0
 
-func clear_visitors():
+func clear_visitors(finish_pairs=false):
 	shield.clear()
-	for npc in visitors:
+	for i in range(visitors.size()-1,-1,-1):
+		var npc=visitors[i]
+		if finish_pairs and npc is Dragonfly and npc.paired:
+			if npc.state==Visitor.HUNT:npc.depart()
+			continue
 		if is_instance_valid(npc):npc.free()
-	visitors.clear()
+		visitors.remove_at(i)
+
+func advance_visitors(dt):
+	# Move the returning hunter last. It launches both partners together, so
+	# neither can spend an extra frame in EXIT because of array order.
+	var returning=[]
+	for i in range(visitors.size()-1,-1,-1):
+		var npc=visitors[i]
+		if npc.state==Visitor.REGROUP:
+			returning.append(npc)
+			continue
+		if npc.advance(self,dt):
+			visitors.remove_at(i)
+			npc.queue_free()
+	for npc in returning:npc.advance(self,dt)
 
 func clear_battle():
+	perk_flare=0.
 	clear_visitors()
 	for e in bugs+display:
 		if is_instance_valid(e):e.free()
@@ -296,7 +319,9 @@ func clear_battle():
 	fx.reset()
 	for tower in towers:
 		tower.tracking=null
-		for light in tower.flashes:light.light_energy=0
+		for light in tower.flashes:
+			light.light_energy=0.
+			light.visible=false
 		tower.visible=false
 		tower.mount.visible=true
 		tower.hull.position=Vector3.ZERO
@@ -542,8 +567,14 @@ func bounty_input(event):
 			MOUSE_BUTTON_WHEEL_UP:bounty_action("delta1")
 			MOUSE_BUTTON_WHEEL_DOWN:bounty_action("delta-1")
 
+func announce_perk():
+	perk_flare=PERK_FLARE_TIME
+	mix.alert("perk_ready")
+	notice("战地改装已就绪    /    按 P 五选一",2.4)
+
 func open_perks():
 	if mode not in [PLAY,PAUSE]:return
+	perk_flare=0.
 	mix.cue("ui_open")
 	before_perks=mode
 	perks.draw()
@@ -827,6 +858,9 @@ func _process(delta):
 		camera.rotation.y=.018*sin(timer*.28)
 	elif mode==PLAY:
 		tick(dt)
+	elif mode==WIN and not visitors.is_empty():
+		fx.tick(dt)
+		advance_visitors(dt)
 	hud.queue_redraw()
 
 func tick(dt):
@@ -838,6 +872,7 @@ func tick(dt):
 	hit_time-=dt
 	burst_timer-=dt
 	damage_time-=dt
+	perk_flare=maxf(0.,perk_flare-dt)
 	chime_t-=dt
 	banner_t-=dt
 	tip_t-=dt
@@ -853,6 +888,7 @@ func tick(dt):
 	direct_wave(dt)
 	if mode!=PLAY:return
 	if intermission>0.:
+		advance_visitors(dt)
 		for t in towers:cycle_tower(t,dt)
 		towers[3].drive(dt,false,false,1.8 if perks.has("spin") else 1.)
 		motor_sound(towers[3],false)
@@ -862,17 +898,12 @@ func tick(dt):
 	shield.tick(dt)
 	for e in bugs:
 		if not e.dead: invasion(e,dt)
-	for i in range(visitors.size()-1,-1,-1):
-		var npc=visitors[i]
-		if npc.advance(self,dt):
-			visitors.remove_at(i)
-			npc.queue_free()
+	advance_visitors(dt)
 	for tower in towers:
 		operate(tower,dt)
 	move_flights(dt)
 	if hp>0 and perks.unlock(wave,points.wave_points):
-		mix.alert("perk_ready")
-		notice("战地改装已就绪    /    按 P 五选一",2.4)
+		announce_perk()
 	fire_tap=false
 	var queen_defeated=false
 	for i in range(bugs.size()-1,-1,-1):
@@ -897,7 +928,7 @@ func group_interval():
 func plan_groups(kind,count,offset):
 	for i in count:
 		var size=1
-		if kind==Pest.MIDGE:size=randi_range(5,8)
+		if kind==Pest.MIDGE:size=MIDGE_FLOCK_SIZES.pick_random()
 		if kind==Pest.ANT:size=4 if wave<=3 else 6
 		var at=roundi(remaining*(.04+.86*(i+offset)/count))
 		var slots=1 if kind==Pest.MIDGE else size
@@ -979,7 +1010,7 @@ func direct_wave(dt):
 				remaining-=1
 			spawn_t+=group_interval()
 	elif hp>0. and bugs.is_empty() and not flights.any(func(f):return f.owner==-2):
-		clear_visitors()
+		clear_visitors(true)
 		for f in flights:f.deactivate()
 		flights.clear()
 		if wave<WAVES.size():
@@ -987,7 +1018,7 @@ func direct_wave(dt):
 			intermission=6.
 			hp=minf(max_hp,hp+200.)
 			bounty.check_repair(self)
-			if unlocked:mix.alert("perk_ready")
+			if unlocked:announce_perk()
 			else:sound("wave",-12.,1.31)
 		save_wave()
 		if wave==WAVES.size():finish(true)
@@ -1391,7 +1422,10 @@ func shoot(t,muzzle,p,target,auto_fire,dt,override=false):
 		if i==3:pitch_scale*=.82+.42*t.spin
 		elif i==0:pitch_scale*=.86
 		sound(["ahead","nova","swish","viper"][i],[-11.,-5.,-12.,-13.][i]-(12. if auto_fire else 0.),pitch_scale)
-	fx.emit("orb",muzzle,col,Vector3.ONE*(width*2.1+.048),.053,.51,.9)
+	if i==1:
+		fx.emit("orb",muzzle-t.hull.global_basis.z*.44,col,Vector3.ONE*.49,.09,.43,.92)
+	else:
+		fx.emit("orb",muzzle,col,Vector3.ONE*(width*2.1+.048),.053,.51,.9)
 	var travel=muzzle.distance_to(p)/Tower.SPEED[i]
 	if target is Arc:
 		var u=(target.t+travel)/target.duration
@@ -1591,6 +1625,7 @@ func move_flights(dt):
 					start_burst(f,target)
 				Arc.STREAM:
 					fx.impact(f.position,f.color,.71 if target else .42)
+					if target or at_ground:fx.flash(f.position+Vector3.UP*.31,FX.FIRE,3.2,2.25)
 					if target:shot_damage(target,f,f.power)
 				Arc.HEX:
 					if hex_target_valid(f) and f.follow.position.distance_to(f.position)<f.follow.radius+1.:
@@ -1776,12 +1811,15 @@ func cast(i):
 			var n=0
 			var elites=0
 			var friends=[]
+			var hunters=[]
 			var arrival=""
 			for npc in visitors:
 				if npc.state==Visitor.ORBIT and npc.position.distance_to(p)<CHARM_RADIUS:
 					npc.befriend(CHARM_DURATION)
 					friends.append(Visitor.NAMES[npc.species])
-					if npc.species==Visitor.DRAGONFLY:arrival=hasten_visitor()
+					if npc.species==Visitor.DRAGONFLY:
+						hunters.append(npc)
+						arrival=hasten_visitor()
 			for e in bugs:
 				if e.dead:continue
 				var duration=charm_duration(e.kind)
@@ -1793,6 +1831,8 @@ func cast(i):
 					e.recent=duration
 					if e.kind in [Pest.KILLER_BEE,Pest.SCORPION]:elites+=1
 					n+=1
+			# Claim prey only after this same cast has converted nearby pests.
+			for hunter in hunters:hunter.plan_hunt(self)
 			if n==0 and friends.is_empty():
 				notice("范围内没有可魅惑的害虫或访客",1.25)
 				return

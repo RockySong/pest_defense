@@ -54,12 +54,12 @@ var shots=0
 var kills=0
 var tracking
 var flashes=[]
+var muzzles=[]
 var rotors=[]
 var mount
 var hull
 var accent
 var paint
-var side=1
 var dark=Color("101a26")
 var steel=Color("384f62")
 var trim=Color("9eb4bc")
@@ -83,17 +83,60 @@ func install(i,parent):
 	g.rod(Vector3(0,-1.56,0),Vector3(0,-1.39,0),2.21,accent,2,12)
 	g.rod(Vector3(0,-1.39,0),Vector3(0,-.88,0),2.26,steel,1,12)
 	mount=g.finish(parent,origin)
-	for s in [-1,1]:
-		build_unit(g,s)
+	if idx==1:
+		build_cannon(g)
+	else:
+		for s in [-1,1]:
+			build_unit(g,s)
+			muzzles.append(Vector3((.73 if idx==2 else .67)*s,-.65,-3.14 if idx==2 else -3.81))
 	g.finish(hull,Vector3.ZERO,false)
-	for s in [-1,1]:
+	for muzzle in muzzles:
 		var light=OmniLight3D.new()
-		light.light_color=Color("ffb241") if idx!=2 else accent
-		light.omni_range=3.5
+		light.light_color=Color("ffbc65") if idx!=2 else Color("8dffcb")
+		light.omni_range=[7.,11.,8.,5.5][idx]
+		light.omni_attenuation=1.35
 		light.light_energy=0.
-		light.position=Vector3(s*.67,-.32,-2.72)
+		light.visible=false
+		light.position=muzzle+Vector3.UP*(.69 if idx==1 else .45)
 		hull.add_child(light)
 		flashes.append(light)
+
+func build_cannon(g):
+	var center=Vector3(0,-.91,-1.56)
+	g.xform.origin=center
+	g.block(Vector3(0,-.07,.05),Vector3(1.72,.88,1.64),.18,dark)
+	g.block(Vector3(0,0,-.03),Vector3(1.52,.98,1.47),.19,paint)
+	g.block(Vector3(0,.04,.71),Vector3(1.29,.8,.19),.16,steel)
+	for s in [-1,1]:
+		g.block(Vector3(.68*s,.03,-.25),Vector3(.37,.68,1.51),.11,steel)
+		g.box(Vector3(.68*s,.378,-.28),Vector3(.065,.021,1.06),stripe,1)
+		g.box(Vector3(.48*s,.489,.07),Vector3(.055,.014,.88),accent,2)
+		for j in 3:
+			g.box(Vector3(.87*s,.06,.26-.17*j),Vector3(.024,.33,.077),stripe,1,Basis(Vector3.RIGHT,.49))
+	for j in 6:
+		g.block(Vector3(0,.49,.46-.16*j),Vector3(.63,.049,.09),.02,dark)
+	# Recoil sleeve and raised collars around one continuous bore.
+	g.rod(Vector3(0,0,-.6),Vector3(0,0,-1.43),.46,steel,1,16)
+	g.rod(Vector3(0,0,-1.43),Vector3(0,0,-2.25),.32,dark,1,16)
+	for z in [-.79,-.98,-1.17,-1.36]:
+		g.rod(Vector3(0,0,z),Vector3(0,0,z-.073),.495,accent if z==-1.36 else dark,2 if z==-1.36 else 1,16)
+	for z in [-1.57,-1.99]:
+		g.rod(Vector3(0,0,z),Vector3(0,0,z-.065),.355,trim,1,16)
+	# A recessed opening stays readable when viewing the muzzle in the atlas.
+	var face=Vector3(0,0,-2.67)
+	g.rod(Vector3(0,0,-2.14),Vector3(0,0,-2.23),.449,stripe,1,16)
+	g.rod(Vector3(0,0,-2.23),Vector3(0,0,-2.26),.43,Color("04080e"),1,16)
+	for j in 16:
+		var a=Vector3.RIGHT.rotated(Vector3.BACK,TAU*j/16.)
+		var b=Vector3.RIGHT.rotated(Vector3.BACK,TAU*(j+1)/16.)
+		var back=face+Vector3.BACK*.42
+		g.quad(face+a*.43,back+a*.43,back+b*.43,face+b*.43,steel,1)
+		g.quad(face+a*.43,face+b*.43,face+b*.26,face+a*.26,trim,1)
+		g.quad(face+a*.26,face+b*.26,back+b*.26,back+a*.26,dark,1)
+	for j in 3:
+		g.box(Vector3(0,.427,-2.32-j*.124),Vector3(.18,.015,.065),dark,1)
+	muzzles.append(center+face)
+	g.xform=Transform3D.IDENTITY
 
 func build_unit(g,s):
 	var x=s*.88
@@ -103,10 +146,7 @@ func build_unit(g,s):
 	g.block(Vector3(0,-.18,.15),Vector3(.86,.53,1.53),.111,dark)
 	g.block(Vector3(0,-.15,.15),Vector3(.903,.35,1.19),.08,steel)
 	g.block(Vector3(0,.013,-.12),Vector3(.715,.53,1.21),.112,paint)
-	if idx==1:
-		g.block(Vector3(0,.24,-.183),Vector3(.444,.248,.865),.069,paint)
-		g.box(Vector3(0,.372,-.22),Vector3(.16,.017,.676),stripe,1)
-	elif idx==3:
+	if idx==3:
 		for z in 4:
 			g.rod(Vector3(-.306,.305,-.38+z*.151),Vector3(.306,.305,-.38+z*.151),.044,trim,1,8)
 	elif idx==2:
@@ -141,7 +181,7 @@ func build_unit(g,s):
 		for k in 3:
 			g.block(Vector3(0,.397,-1.21+k*.172),Vector3(.54,.06,.066),.028,trim)
 	else:
-		var w=[.143,.232,0,.173][idx]
+		var w=.173 if idx==3 else .143
 		g.rod(Vector3(0,0,-.54),Vector3(0,0,-1.13),w*1.32,steel,1,12)
 		for j in 3: g.rod(Vector3(0,0,-.75-j*.115),Vector3(0,0,-.805-j*.115),w*1.41,dark,1,12)
 		if idx==3:
@@ -182,7 +222,9 @@ func cycle(dt,cooling=1.):
 	hull.position.z=kick*.18
 	hull.rotation.x=kick*.022
 	for light in flashes:
-		light.light_energy=move_toward(light.light_energy,0,dt*30.)
+		if light.visible:
+			light.light_energy=move_toward(light.light_energy,0,dt*54.)
+			light.visible=light.light_energy>0.
 
 # Zoom keeps the motor running without firing. Short pauses settle the barrels
 # faster than the motor coasts down, so controlled bursts stay accurate.
@@ -234,8 +276,10 @@ func discharge(auto_fire):
 		else:heat=minf(1,heat+HEAT[idx]*heat_factor)
 	if heat>=.999: locked=2.25*heat_factor
 	kick=[.67,1.,.5,.19][idx]
-	side=-side
-	flashes[0 if side<0 else 1].light_energy=2.25 if not auto_fire else .64
+	var barrel=shots%muzzles.size()
+	var light=flashes[barrel]
+	light.light_energy=[4.6,9.,5.,2.8][idx]*(.7 if auto_fire else 1.)
+	light.visible=true
 	shots+=1
 	if auto_fire:
 		sequence+=1
@@ -243,4 +287,4 @@ func discharge(auto_fire):
 			auto_rest=[.96,1.98,.91,1.42][idx]
 			if idx==1 and overdrive:auto_rest/=1.5
 			sequence=0
-	return hull.global_transform * Vector3((.67 if idx!=2 else .73)*side,-.65,-3.81 if idx!=2 else -3.14)
+	return hull.global_transform*muzzles[barrel]

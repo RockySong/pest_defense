@@ -9,7 +9,6 @@ var live=[]
 var lights=[]
 var pool=[]
 var sparks
-var next_light=0
 var shards=[]
 var shell_piece
 
@@ -85,9 +84,10 @@ void fragment(){
 	g.egg(Vector3.ZERO,Vector3(.25,.12,.43),Color("301c29"),4,Basis.IDENTITY,5)
 	g.tube(Vector3(0,.04,.22),Vector3(0,.085,.54),.095,0.,Color("ef823b"),4,5)
 	shell_piece=g.mesh()
-	for j in 6:
+	for j in 10:
 		var light=OmniLight3D.new()
 		light.visible=false
+		light.omni_attenuation=1.3
 		add_child(light)
 		lights.append(light)
 
@@ -143,8 +143,23 @@ func tick(dt):
 			n.basis=a[6].scaled(Vector3.ONE*(1.+a[3]*f*(2.-f)))
 	for l in lights:
 		if l.visible:
-			l.light_energy=maxf(0,l.light_energy-dt*24.)
+			l.light_energy=maxf(0,l.light_energy-dt*48.)
 			l.visible=l.light_energy>0.
+
+func flash(p,c,radius,energy):
+	# Reserve the brightest blasts when a volley fills the pool.
+	var light=lights[0]
+	for l in lights:
+		if not l.visible:
+			light=l
+			break
+		if l.light_energy<light.light_energy:light=l
+	if light.visible and light.light_energy>energy:return
+	light.position=p
+	light.light_color=c
+	light.omni_range=radius
+	light.light_energy=energy
+	light.visible=true
 
 func beam(a,b,c,w=.027,duration=.09,power=1.):
 	if a.distance_squared_to(b)<.0001:return
@@ -156,6 +171,7 @@ func impact(p,c,sz=1.):
 
 func fragment_cloud(p,r,life,manual):
 	var glow=1. if manual else .48
+	flash(p+Vector3.UP*.45,Color("ffba58"),r*1.8,7.6*glow)
 	var angle=fposmod(p.x*1.7+p.y*2.6+p.z,TAU)
 	emit("fragments",p,Color("ffae27"),Vector3.ONE*r*.1,life,9.,glow,Vector3.ZERO,Basis(Vector3.UP,angle))
 	emit("orb",p,Color("ffdc7c"),Vector3.ONE*.14,.105,1.5,glow)
@@ -168,13 +184,7 @@ func burst(p,c,sz):
 	for i in 6:
 		var d=Vector3(sin(i*1.05),randf_range(-.21,1.2),cos(i*1.05))
 		emit("orb",p+d*sz*.15,c,Vector3.ONE*randf_range(.09,.225)*sz,randf_range(.21,.47),.74,.39,d*sz*.78)
-	var l=lights[next_light]
-	next_light=(next_light+1)%lights.size()
-	l.position=p+Vector3.UP
-	l.light_energy=5.4
-	l.omni_range=sz*3.7
-	l.light_color=c
-	l.visible=true
+	flash(p+Vector3.UP*clampf(sz*.4,.55,2.),c,clampf(sz*3.9,5.,32.),clampf(5.+sz*2.6,6.,18.))
 
 func circle(p,c,r,t):
 	emit("ring",p,c,Vector3.ONE*r,t,0.,.79)

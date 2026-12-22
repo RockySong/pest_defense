@@ -1,7 +1,16 @@
 extends Node
 
 # Two decks let the next cue start immediately while the previous one fades.
-const BATTLE=["ignition","overrun","last_stand","breach","updraft","daybreak"]
+const BATTLE=[
+	["ignition","flare"],
+	["overrun","slipstream"],
+	["last_stand","standard"],
+	["breach","arcflash"],
+	["updraft","aurora"],
+	["daybreak","horizon"]
+]
+const QUEEN=["abyss","eclipse"]
+var rng=RandomNumberGenerator.new()
 const BATTLE_FADE=.375
 const MENU_DB=-12.
 const BATTLE_DB=-15.
@@ -14,6 +23,7 @@ var enabled=DisplayServer.get_name()!="headless"
 var fade:Tween
 
 func _ready():
+	rng.randomize()
 	for deck in decks:add_child(deck)
 
 func _cancel_fade():
@@ -48,11 +58,15 @@ func _play(name_id,loop,db,duration):
 func menu():
 	_play("valley",true,MENU_DB,.65)
 
+func _battle_pair(pair):
+	# Draw only on entry. Looping, pauses and volume changes keep this deck.
+	_play(pair[rng.randi_range(0,1)],true,BATTLE_DB,BATTLE_FADE)
+
 func battle(wave):
-	_play(BATTLE[wave-1],true,BATTLE_DB,BATTLE_FADE)
+	_battle_pair(BATTLE[wave-1])
 
 func boss():
-	_play("abyss",true,BATTLE_DB,BATTLE_FADE)
+	_battle_pair(QUEEN)
 
 func result(won):
 	_play("victory" if won else "defeat",false,RESULT_DB,.26)

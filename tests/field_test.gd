@@ -84,7 +84,50 @@ func check_manual():
 	check(m.RECORDS[1].size()==16,"pest atlas")
 	print("Manual: ",m.RECORDS[0].size()," chapters, 26 entries, input and paused battle checked")
 
+func check_lights():
+	g.begin()
+	for t in g.towers:
+		var first=t.hull.to_local(t.discharge(false))
+		var second=t.hull.to_local(t.discharge(true))
+		if t.idx==1:
+			check(t.flashes.size()==1 and is_zero_approx(first.x) and first.is_equal_approx(second),"centered cannon")
+		else:
+			check(t.flashes.size()==2 and first.x*second.x<0.,"alternating muzzles")
+		for light in t.flashes:check(light.visible and light.light_energy>0.,"muzzle light")
+		t.cycle(.25)
+		for light in t.flashes:check(not light.visible,"muzzle fade")
+	g.fx.fragment_cloud(Vector3.ZERO,5.,.16,true)
+	g.fx.burst(Vector3.UP,g.FX.FIRE,4.)
+	check(g.fx.lights.filter(func(l):return l.visible).size()==2,"airburst and explosion lights")
+	g.fx.tick(.5)
+	check(not g.fx.lights.any(func(l):return l.visible),"explosion fade")
+	var firefly=g.SupportBug.new(g.Visitor.FIREFLY)
+	g.add_child(firefly)
+	firefly.setup(Vector3.ZERO,true)
+	for age in [0.,.199,.2,.999,1.,1.199,1.2,1.999,2.]:
+		firefly.age=age
+		firefly.animate_wings(true)
+		var lit=firefly.lantern.get_instance_shader_parameter("radiance")>5.5
+		check(lit==(age in [0.,.199,1.,1.199,2.]),"firefly at "+str(age))
+		check(firefly.abdomen_halo.visible==lit,"cyan halo follows flash")
+	firefly.free()
+	var ant=g.Pest.new()
+	g.add_child(ant)
+	ant.setup(g.Pest.ANT,1.,true)
+	ant.animate(0.)
+	var low=ant.thorax.get_instance_shader_parameter("radiance")
+	ant.animate(.4)
+	check(ant.thorax.get_instance_shader_parameter("radiance")>3.35,"ant brighter at 400 ms")
+	check(ant.abdomen_halo.get_instance_shader_parameter("power")==1.,"ant peak halo")
+	ant.animate(.4)
+	check(is_equal_approx(ant.thorax.get_instance_shader_parameter("radiance"),low),"ant fades")
+	check(is_zero_approx(ant.abdomen_halo.get_instance_shader_parameter("power")),"ant halo fades")
+	ant.free()
+
 func check_waves():
+	var total_size=0.
+	for size in g.MIDGE_FLOCK_SIZES:total_size+=size
+	check(total_size/g.MIDGE_FLOCK_SIZES.size()==6.5*1.5,"mean midge flock size")
 	var other=g.plan_aphids(78412)
 	for i in 6:
 		check(g.wave_total(i,78412)==g.WAVES[i]+other[i].size(),"saved map preview")
@@ -108,6 +151,7 @@ func check_waves():
 				if e.kind!=g.Pest.QUEEN:e.dead=true
 				if e.midge_group:
 					if groups.has(e.midge_group):continue
+					check(e.midge_group.alive in g.MIDGE_FLOCK_SIZES,"midge flock size")
 					groups[e.midge_group]=true
 				if e.dead:settled+=1
 				if e.kind==g.Pest.APHID:
@@ -131,6 +175,7 @@ func run():
 	g.set_process(false)
 	g.set_map(52341)
 	check_manual()
+	check_lights()
 	check_waves()
 	print("Field test ", "FAILED" if failed else "OK")
 	g.shutdown(1 if failed else 0)

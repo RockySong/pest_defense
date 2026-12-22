@@ -78,6 +78,7 @@ func exhibit(group,index):
 	if group==1 and actor.flying:
 		model.position.y-=s.y*.09
 		frame_size*=1.08
+		if index==Pest.SPITTER:frame_size*=1.1
 	elif group==1:
 		# Leave room below the body for an extended leg during a full turn.
 		model.position.y+=s.y*.065
@@ -103,6 +104,9 @@ func reset_view():
 	yaw=2.27 if family==3 else .85
 	pitch=.32 if family==3 else .23
 	if family==1 and actor.kind==Pest.MOTH:yaw=.28
+	if family==1 and actor.kind==Pest.SPITTER:
+		pitch=.43
+		yaw=.55
 	if family==1 and actor.kind==Pest.ROACH:
 		pitch=.48
 		yaw=.65
@@ -133,7 +137,7 @@ func tick(dt):
 	orient()
 	match family:
 		1:
-			actor.animate(dt*.29,true)
+			actor.animate(dt if actor.kind==Pest.ANT else dt*.29,true)
 			if actor.flying and actor.kind!=Pest.MOTH:
 				for j in 2:
 					actor.wings[j].rotation.z=(2*j-1)*(.18+.25*sin(actor.clock*15.))
@@ -143,7 +147,7 @@ func tick(dt):
 		3:
 			for rotor in actor.rotors:rotor.rotate_object_local(Vector3.BACK,dt*.65)
 
-# A cutaway of the station keeps the twin pods visible from both sides.
+# A cutaway of the station keeps the guns visible from both sides.
 func turret_stand():
 	actor.mount.position=Vector3(0,-1.25,-.94)
 	actor.mount.scale=Vector3(.63,.105,.63)

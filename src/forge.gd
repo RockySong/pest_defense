@@ -5,10 +5,12 @@ const STEEL = 1
 const LIGHT = 2
 const MEMBRANE = 3
 const SHELL = 4
+const LANTERN = 5
 const UP = Vector3.UP
 const TAU_F = TAU
 static var mats = {}
 static var primitives = {}
+static var halo_mesh
 var parts = {}
 var xform = Transform3D.IDENTITY
 
@@ -28,13 +30,19 @@ static func material(k):
 		m.rim_enabled = true
 		m.rim = 0.44
 		m.rim_tint = 0.38
-	if k == LIGHT:
+	if k == LIGHT or k == LANTERN:
 		var sh = Shader.new()
 		sh.code = """shader_type spatial;
 render_mode unshaded,cull_disabled;
 varying vec3 tint;
 void vertex(){ tint=pow(COLOR.rgb,vec3(2.2)); }
-void fragment(){ ALBEDO=tint*3.8; }"""
+"""
+		if k == LANTERN:
+			sh.code += """
+instance uniform float radiance = 0.15;
+void fragment(){ ALBEDO=tint*radiance*(0.42+0.58*abs(dot(NORMAL,VIEW))); }"""
+		else:
+			sh.code += "void fragment(){ ALBEDO=tint*3.8; }"
 		var sm = ShaderMaterial.new()
 		sm.shader = sh
 		mats[k] = sm
@@ -47,6 +55,19 @@ void fragment(){ ALBEDO=tint*3.8; }"""
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mats[k] = m
 	return m
+
+# A soft additive halo remains visible in the atlas and with post-processing off.
+static func lantern_halo(parent,at,radius,tint):
+	if halo_mesh==null:
+		halo_mesh=QuadMesh.new()
+		var mat=ShaderMaterial.new()
+		mat.shader=preload("res://src/lantern_halo.gdshader")
+		halo_mesh.material=mat
+	var halo=place(parent,halo_mesh,at,false)
+	halo.scale=Vector3.ONE*radius
+	halo.extra_cull_margin=radius*3.
+	halo.set_instance_shader_parameter("tint",tint)
+	return halo
 
 func bucket(k):
 	if not parts.has(k): parts[k] = [[],[],[],[]]

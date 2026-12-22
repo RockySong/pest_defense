@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SWARMFALL · 害虫防御原声带</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--paper:#fff5de;--dim:#a4b0bc;--gold:#ffc353;--rule:#ffffff23;--aqua:#76ead9}
+body{margin:0;background:#0c151e;color:var(--paper);font:16px/1.4 "Segoe UI","Microsoft YaHei",sans-serif}
+body:before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(ellipse at 18% 30%,#313449,transparent 60%)}
+header,main{width:min(1200px,92%);margin:auto}
+header{display:flex;gap:20px;align-items:center;justify-content:space-between;padding:22px 0;border-bottom:1px solid var(--rule)}
+header b{font:bold 23px/1 Arial;letter-spacing:4px}header span{font-size:14px;color:var(--dim);letter-spacing:2px}
+main{display:grid;grid-template-columns:min(48%,calc(100vh - 293px)) 1fr;gap:5%;padding:26px 0}
+figure{margin:0}figure>a{display:block;box-shadow:0 14px 40px #0004}
+#cover{width:100%;display:block;aspect-ratio:1}
+.labels{display:flex;align-items:center;justify-content:space-between;margin:19px 0 6px;gap:12px}
+code{font:600 13px Consolas,monospace;color:var(--gold);letter-spacing:1px}
+h1,h2,p{margin:0}h1{font-size:clamp(21px,2.2vw,32px);font-weight:650}
+h1 small{font-size:.62em;font-weight:400;color:var(--dim);margin-left:.7em}
+h2{font-size:23px;font-weight:600}h2 span{font:14px Consolas,monospace;letter-spacing:1px;color:var(--dim);float:right;padding-top:9px}
+.controls{margin-top:13px;display:flex;align-items:center;gap:10px}
+audio{width:100%;min-width:0;height:42px}
+button{border:0;padding:0;color:inherit;background:none;cursor:pointer;font:inherit}
+button:hover{color:var(--gold)}button:focus-visible{outline:2px solid var(--aqua);outline-offset:-2px}
+.controls button{min-width:32px;height:42px}
+svg{fill:currentColor;width:19px;height:19px}
+#pair{color:var(--aqua);font-size:13px;border-bottom:1px solid currentColor}
+#pair:hover{color:var(--paper)}
+section{min-width:0}section p{color:var(--dim);font-size:13px;letter-spacing:1px;margin:6px 0 19px}
+#list{height:calc(100vh - 204px);overflow:auto;scrollbar-width:thin;scrollbar-color:#536672 transparent;padding-right:8px}
+.row{display:grid;width:100%;grid-template-columns:25px 46px 1fr auto 46px;align-items:center;text-align:left;gap:13px;padding:8px 12px;border-top:1px solid var(--rule)}
+.row[aria-current=true]{background:#ffffff0e;box-shadow:inset 3px 0 var(--gold);color:var(--gold)}
+.row img{width:46px;height:46px}
+.row b{font-size:16px;font-weight:600}.row small{display:block;color:var(--dim);font-size:13px;line-height:1.5}
+.row span,.row time{font:14px Consolas,monospace;color:var(--dim)}
+.row time{text-align:right}.row i{font:13px Consolas,"Microsoft YaHei",monospace;color:var(--dim)}
+.row i.a{color:var(--aqua)}.row i.b{color:var(--gold)}
+@media(max-width:820px),(max-height:610px){
+main{grid-template-columns:1fr;gap:28px;padding-top:16px}main,header{max-width:580px}#list{height:auto;padding:0}
+header b{font-size:18px}header span{font-size:12px;letter-spacing:0}header{padding:15px 0}.row{gap:8px;padding:9px 6px;grid-template-columns:21px 42px 1fr auto 40px}.row img{width:42px;height:42px}}
+</style>
+<header><b>SWARMFALL</b><span>ORIGINAL SOUNDTRACK</span></header>
+<main>
+<figure>
+<a id="art" target="_blank" rel="noopener" title="查看原图"><img id="cover" alt="专辑封面"></a>
+<div class="labels"><code id="number"></code><button id="pair" hidden></button></div>
+<h1 id="title" aria-live="polite"></h1>
+<div class="controls">
+<button id="prev" aria-label="上一首"><svg viewBox="0 0 24 24"><path d="M4 4h3v16H4zM20 4 8 12l12 8z"/></svg></button>
+<audio id="audio" controls preload="metadata"></audio>
+<button id="next" aria-label="下一首"><svg viewBox="0 0 24 24"><path d="M17 4h3v16h-3zM4 4l12 8L4 20z"/></svg></button>
+</div>
+</figure>
+<section>
+<h2>害虫防御 · 原声带 <span id="count"></span></h2>
+<p>关卡双曲　<span style="color:var(--aqua)">A 游戏卡通</span>　/　<span style="color:var(--gold)">B 写实场景</span></p>
+<div id="list"></div>
+</section>
+</main>
+<script>
+const tracks=[["山谷", "Valley", "序曲", "01 - 序曲 - 山谷 (Valley)", 32.02612244897959], ["点火线", "Ignition", "01A", "02 - 01A - 点火线 (Ignition)", 106.71020408163265], ["信号焰", "Flare", "01B", "03 - 01B - 信号焰 (Flare)", 98.50775510204082], ["蜂群超速", "Overrun", "02A", "04 - 02A - 蜂群超速 (Overrun)", 87.79755102040816], ["尾流追逐", "Slipstream", "02B", "05 - 02B - 尾流追逐 (Slipstream)", 89.33877551020409], ["决战黎明", "Last Stand", "03A", "06 - 03A - 决战黎明 (Last Stand)", 102.4261224489796], ["迎风战旗", "Standard", "03B", "07 - 03B - 迎风战旗 (Standard)", 98.87346938775511], ["破甲冲锋", "Breach", "04A", "08 - 04A - 破甲冲锋 (Breach)", 96.02612244897959], ["电弧过载", "Arcflash", "04B", "09 - 04B - 电弧过载 (Arcflash)", 93.70122448979592], ["逆风升空", "Updraft", "05A", "10 - 05A - 逆风升空 (Updraft)", 104.51591836734694], ["极光航线", "Aurora", "05B", "11 - 05B - 极光航线 (Aurora)", 108.19918367346939], ["守到天明", "Daybreak", "06A", "12 - 06A - 守到天明 (Daybreak)", 102.89632653061224], ["天际线", "Horizon", "06B", "13 - 06B - 天际线 (Horizon)", 106.71020408163265], ["深渊王座", "Abyss", "虫后 A", "14 - 虫后 A - 深渊王座 (Abyss)", 101.85142857142857], ["日蚀", "Eclipse", "虫后 B", "15 - 虫后 B - 日蚀 (Eclipse)", 97.43673469387755], ["破晓凯旋", "Victory", "胜利", "16 - 胜利 - 破晓凯旋 (Victory)", 12.773877551020409], ["最后一盏灯", "Defeat", "失守", "17 - 失守 - 最后一盏灯 (Defeat)", 12.904489795918368]];
+const $=id=>document.getElementById(id);
+const player=$("audio"), list=$("list");
+const pad=n=>String(n).padStart(2,"0");
+const clock=n=>Math.floor(n/60)+":"+pad(Math.floor(n%60));
+$("count").textContent=tracks.length+" 首  /  "+clock(tracks.reduce((s,t)=>s+t[4],0));
+let current=0;
+tracks.forEach(([zh,en,group,stem,len],i)=>{
+  const row=document.createElement("button");
+  row.className="row";
+  row.innerHTML='<span>'+pad(i+1)+'</span><img alt="" src="Artwork/'+stem+'.png"><b>'+zh+'<small>'+en+'</small></b><i class="'+group.slice(-1).toLowerCase()+'">'+group+'</i><time>'+clock(len)+'</time>';
+  row.onclick=()=>select(i,true);
+  list.append(row);
+});
+function select(i,play){
+  current=(i+tracks.length)%tracks.length;
+  const [zh,en,group,stem]=tracks[current];
+  $("cover").src=$("art").href="Artwork/"+stem+".png";
+  $("cover").alt=zh+" · "+en;
+  $("title").innerHTML=zh+"<small>"+en+"</small>";
+  document.title=zh+" · SWARMFALL";
+  $("number").textContent="TRACK "+pad(current+1)+"  /  "+group;
+  const paired=/[AB]$/.test(group);
+  $("pair").hidden=!paired;
+  if(paired){
+    const other=group.endsWith("A")?current+1:current-1;
+    $("pair").textContent="切换到 "+tracks[other][2]+"  ·  "+tracks[other][0]+"  ↗";
+    $("pair").onclick=()=>select(other,true);
+  }
+  for (const [k,row] of [...list.children].entries())row.setAttribute("aria-current",String(k===current));
+  const row=list.children[current];
+  if(row.offsetTop-list.firstElementChild.offsetTop<list.scrollTop||row.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom)
+    list.scrollTop=row.offsetTop-list.firstElementChild.offsetTop-list.clientHeight/2;
+  player.src=stem+".mp3";
+  if(play)player.play().catch(()=>{});
+}
+$("prev").onclick=()=>select(current-1,true);
+$("next").onclick=()=>select(current+1,true);
+player.onended=()=>{if(current+1<tracks.length)select(current+1,true)};
+select(0,false);
+</script>
+</html>
